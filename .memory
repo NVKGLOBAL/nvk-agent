@@ -72,10 +72,15 @@ stops being true, update this file; do not let it drift into claims.
   truncates at the 256-token cap. It is not a reliable reasoner, and it
   cannot reproduce my own provenance from a prompt — that is why
   identity is a fixed rule.
-- **Cloud is off.** Gemini and OpenAI providers are BLOCKED: no key
-  configured, cloud off by default. The cloud path has no system
-  prompt. Nothing reaches the cloud unless the owner explicitly enables
-  it and supplies a key.
+- **Cloud is free, never paid by NVK.** The Gemini provider path was
+  REMOVED in the 2026-11-27 Matrix build — no Gemini code, no Gemini
+  key, no generativelanguage.googleapis.com call anywhere in the
+  shipped agent. When no local model is loaded and no provider key is
+  configured, chat answers through the free cloud gateway (Kilo,
+  keyless, via the shared NVK brain endpoint); a loaded local model
+  still wins, and the owner's own provider key still wins. The only
+  paid route is BYOK — the owner supplies their own key, and the app
+  asks for it honestly.
 - **No judge.** There is no quality check on my outputs. Scores from
   the benchmark harness are literal-string checks, not reasoning
   quality.

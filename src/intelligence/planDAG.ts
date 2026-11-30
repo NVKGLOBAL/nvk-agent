@@ -51,6 +51,25 @@ export interface NodeResult {
   replanned: boolean;
 }
 
+/**
+ * Live node state, emitted as the DAG actually runs — the only data the
+ * live plan graph is allowed to render. A node with no event yet is
+ * pending; nothing is ever shown as running / done / failed without the
+ * matching event. `dropped` = the replan removed the node from the plan
+ * without running it (the failed node itself reports `failed`).
+ */
+export type PlanNodeStatus = 'running' | 'done' | 'failed' | 'dropped';
+
+export interface PlanNodeEvent {
+  nodeId: string;
+  tool: string;
+  status: PlanNodeStatus;
+  /** Wall-clock time of the event (Date.now()). */
+  at: number;
+  /** Human-readable cause, e.g. the outcome diff on failure. */
+  note?: string;
+}
+
 export interface PlanDAGOptions {
   budget: RunBudget;
   /** Execute one node's tool. Returns the actual result + how it was verified. */
@@ -66,6 +85,12 @@ export interface PlanDAGOptions {
     outcome: OutcomeEvaluation,
     remaining: PlanNode[],
   ) => PlanNode[] | null;
+  /**
+   * Live callback, invoked as each node actually starts / finishes /
+   * fails / is dropped by a replan. Optional; the DAG never depends on
+   * it, and a throwing listener never breaks the run.
+   */
+  onNodeEvent?: (event: PlanNodeEvent) => void;
 }
 
 export class PlanDAGError extends Error {
@@ -113,11 +138,22 @@ export class PlanDAG {
   private readonly budget: RunBudget;
   private readonly executeTool: PlanDAGOptions['executeTool'];
   private readonly replan: PlanDAGOptions['replan'];
+  private readonly onNodeEvent?: PlanDAGOptions['onNodeEvent'];
 
   constructor(opts: PlanDAGOptions) {
     this.budget = opts.budget;
     this.executeTool = opts.executeTool;
     this.replan = opts.replan;
+    this.onNodeEvent = opts.onNodeEvent;
+  }
+
+  private emitNode(node: PlanNode, status: PlanNodeStatus, note?: string): void {
+    if (!this.onNodeEvent) return;
+    try {
+      this.onNodeEvent({ nodeId: node.id, tool: node.tool, status, at: Date.now(), note });
+    } catch {
+      /* a listener never breaks the run */
+    }
   }
 
   // Run the plan. Returns the per-node results in execution order.
@@ -141,6 +177,7 @@ export class PlanDAG {
       // The budget bounds the loop: an iteration per node, a stop check.
       this.budget.beginIteration();
       remaining.splice(idx, 1);
+      this.emitNode(node, 'running');
 
       let actual: unknown;
       let verified = false;
@@ -176,17 +213,25 @@ export class PlanDAG {
       if (outcome.matched) {
         completed.add(node.id);
         results.push({ node, data: actual, outcome, replanned: false });
+        this.emitNode(node, 'done');
         continue;
       }
 
       // Mismatch or tool failure: replan (never a silent retry of the
       // same failed step). The replan callback produces a new DAG without
       // the failed node, or null when the goal cannot be replanned.
+      this.emitNode(node, 'failed', outcome.diff ?? undefined);
       const newPlan = this.replan(node, outcome, remaining);
       if (newPlan === null) {
         throw new PlanDAGError(
           `Node "${node.id}" (${node.tool}) failed and the goal cannot be replanned: ${outcome.diff}. The run stops — a failed step is never silently retried.`,
         );
+      }
+      // Nodes the replan removed without running are reported as dropped
+      // — the graph must never leave them looking pending forever.
+      const kept = new Set(newPlan.map((n) => n.id));
+      for (const dropped of remaining) {
+        if (!kept.has(dropped.id)) this.emitNode(dropped, 'dropped', 'removed by replan');
       }
       // The failed node is dropped; the new plan replaces the remaining
       // nodes. Re-order the new plan (fail-closed on cycles/deps).

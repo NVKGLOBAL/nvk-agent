@@ -39,6 +39,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CSS3DRenderer } from 'three/examples/jsm/renderers/CSS3DRenderer.js';
 import { gsap } from 'gsap';
+import { prefersReducedMotion } from '../../useReducedMotion';
 import { NVK_AGENT_NODES } from './constants';
 import type { AgentNode } from './types';
 import type { OrbVisualInput } from '../orb-state';
@@ -278,6 +279,24 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
   const backgroundParticlesGroupRef = useRef<THREE.Group>(new THREE.Group());
   const gatewayGroupRef = useRef<THREE.Group | null>(null);
   const speedRef = useRef(nodeAnimationSpeed);
+  // P8 (2026-11-29): prefers-reduced-motion. Every ambient rotation /
+  // particle drift term in the animate loop scales with speedRef, so
+  // freezing speedRef freezes the motion while the state-driven
+  // colour/halo/flare updates (dtSim lerps, direct assignments) keep
+  // running — a state change still lands, it just stops moving.
+  // reducedMotionRef is read by the sites speedRef cannot gate
+  // (click spin, hover scale, gateway sprites).
+  const reducedMotionRef = useRef(prefersReducedMotion());
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = () => {
+      reducedMotionRef.current = mq.matches;
+      speedRef.current = mq.matches ? 0 : nodeAnimationSpeed;
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [nodeAnimationSpeed]);
   const hoverScaleRef = useRef(1.0);
   const clickScaleImpulseRef = useRef(0.0);
   const clickWobbleVelRef = useRef(0.0);
@@ -1020,33 +1039,39 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
 
         if (isCoreOrb) {
             audio.nexusOrbClick();
-            clickScaleImpulseRef.current = 0.55;
-            clickWobbleVelRef.current = 0.9;
-            triggerClickWave(clientX, clientY);
+            // Reduced motion: no click spin, wobble spring, or click
+            // wave — the tap still selects/focuses, it just stops moving.
+            if (!reducedMotionRef.current) {
+              clickScaleImpulseRef.current = 0.55;
+              clickWobbleVelRef.current = 0.9;
+              triggerClickWave(clientX, clientY);
 
-            if (defaultOrbObjectsRef.current) {
-                defaultOrbObjectsRef.current.rotation.y += Math.PI * 0.6;
-                defaultOrbObjectsRef.current.rotation.z += (Math.random() - 0.5) * 0.5;
-            }
-            if (modeObjectsRef.current) {
-                modeObjectsRef.current.rotation.y += Math.PI * 0.6;
-                modeObjectsRef.current.rotation.z += (Math.random() - 0.5) * 0.5;
+              if (defaultOrbObjectsRef.current) {
+                  defaultOrbObjectsRef.current.rotation.y += Math.PI * 0.6;
+                  defaultOrbObjectsRef.current.rotation.z += (Math.random() - 0.5) * 0.5;
+              }
+              if (modeObjectsRef.current) {
+                  modeObjectsRef.current.rotation.y += Math.PI * 0.6;
+                  modeObjectsRef.current.rotation.z += (Math.random() - 0.5) * 0.5;
+              }
             }
 
             // Core tap resets the camera to the OS file's focus distance.
+            // Reduced motion: duration 0 — the camera still lands on the
+            // focus distance, with no animated move.
             if (cameraRef.current && controlsRef.current) {
                 gsap.to(cameraRef.current.position, {
                     x: 0,
                     y: 0,
                     z: 14,
-                    duration: 0.8,
+                    duration: reducedMotionRef.current ? 0 : 0.8,
                     ease: "back.out(1.5)"
                 });
                 gsap.to(controlsRef.current.target, {
                     x: 0,
                     y: 0,
                     z: 0,
-                    duration: 0.8,
+                    duration: reducedMotionRef.current ? 0 : 0.8,
                     ease: "power2.out",
                     onUpdate: () => controlsRef.current?.update()
                 });
@@ -1138,7 +1163,7 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
         // Target: 60 FPS standard (delta = ~0.0166s -> dtSim = 1.0)
         const dtSim = delta * 60;
         
-        cumulativeTime += delta * (speedRef.current || 0.5);
+        cumulativeTime += delta * (speedRef.current ?? 0.5);
         const elapsedTime = cumulativeTime;
 
         try {
@@ -1160,16 +1185,21 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
             const entropyValue = visual?.entropy ?? 0.1;
             const pulseSpeed = 1 + entropyValue * 3;
             const pulseIntensity = 0.5 + entropyValue * 0.5;
-            const currentSpeed = speedRef.current || 0.5;
+            const currentSpeed = speedRef.current ?? 0.5;
             
             // Default orb animations reacting to entropy
             const rotationSpeed = 0.001 + entropyValue * 0.005;
             orb.rotation.y += rotationSpeed * currentSpeed * dtSim;
-            // Smooth hover scale interpolation
+            // Smooth hover scale interpolation — reduced motion snaps
+            // straight to the target instead of animating toward it.
             const isCoreCurrentlyHovered = hoveredCoreRef.current !== null;
             const targetHover = isCoreCurrentlyHovered ? 1.0 : 0.0;
             const targetHoverScale = isCoreCurrentlyHovered ? 1.25 : 1.0;
-            hoverScaleRef.current += (targetHoverScale - hoverScaleRef.current) * Math.min(0.2 * dtSim, 1.0);
+            if (reducedMotionRef.current) {
+              hoverScaleRef.current = targetHoverScale;
+            } else {
+              hoverScaleRef.current += (targetHoverScale - hoverScaleRef.current) * Math.min(0.2 * dtSim, 1.0);
+            }
 
             // Spring physics simulation for click impulse
             if (clickScaleImpulseRef.current > 0.001 || Math.abs(clickWobbleVelRef.current) > 0.001) {
@@ -1507,7 +1537,13 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
                     child.children.forEach((c) => {
                         if (c instanceof THREE.Sprite) {
                             const targetScale = (intersectedRef.current && intersectedRef.current.userData.id === child.userData.id) ? 1.2 : 1.0;
-                            c.scale.lerp(new THREE.Vector3(6 * targetScale, 1.5 * targetScale, 1), 0.1);
+                            // Reduced motion: snap the label scale; the
+                            // opacity fade below stays (cross-fade, not movement).
+                            if (reducedMotionRef.current) {
+                              c.scale.set(6 * targetScale, 1.5 * targetScale, 1);
+                            } else {
+                              c.scale.lerp(new THREE.Vector3(6 * targetScale, 1.5 * targetScale, 1), 0.1);
+                            }
                             const worldPos = new THREE.Vector3();
                             child.getWorldPosition(worldPos);
                             const facing = worldPos.normalize().dot(camera.position.clone().normalize());
@@ -1517,9 +1553,10 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
                         }
                     });
 
-                    // Rotate the mini sphere
+                    // Rotate the mini sphere — frozen under reduced
+                    // motion (speedRef does not gate this site).
                     const sphere = child.children[0];
-                    if (sphere) {
+                    if (sphere && !reducedMotionRef.current) {
                         sphere.rotation.y += 0.02 * dtSim;
                         sphere.rotation.z += 0.01 * dtSim;
                     }
@@ -2336,14 +2373,16 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
   // zooms in along the same tilt instead of flattening it.
   const focusOrb = () => {
     if (cameraRef.current && controlsRef.current) {
-      gsap.to(cameraRef.current.position, { x: 0, y: 4, z: 14, duration: 1, ease: 'power2.inOut' });
-      gsap.to(controlsRef.current.target, { x: 0, y: 0, z: 0, duration: 1, ease: 'power2.inOut', onUpdate: () => controlsRef.current?.update() });
+      // Reduced motion: duration 0 — the camera still lands on the
+      // focus distance, with no animated move.
+      gsap.to(cameraRef.current.position, { x: 0, y: 4, z: 14, duration: reducedMotionRef.current ? 0 : 1, ease: 'power2.inOut' });
+      gsap.to(controlsRef.current.target, { x: 0, y: 0, z: 0, duration: reducedMotionRef.current ? 0 : 1, ease: 'power2.inOut', onUpdate: () => controlsRef.current?.update() });
     }
   };
   const resetView = () => {
     if (cameraRef.current && controlsRef.current) {
-      gsap.to(cameraRef.current.position, { x: 0, y: 10, z: 22, duration: 1, ease: 'power2.inOut' });
-      gsap.to(controlsRef.current.target, { x: 0, y: 0, z: 0, duration: 1, ease: 'power2.inOut', onUpdate: () => controlsRef.current?.update() });
+      gsap.to(cameraRef.current.position, { x: 0, y: 10, z: 22, duration: reducedMotionRef.current ? 0 : 1, ease: 'power2.inOut' });
+      gsap.to(controlsRef.current.target, { x: 0, y: 0, z: 0, duration: reducedMotionRef.current ? 0 : 1, ease: 'power2.inOut', onUpdate: () => controlsRef.current?.update() });
     }
   };
 
@@ -2362,7 +2401,7 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
                 setRendererError(false);
                 setRetryCount(prev => prev + 1);
             }}
-            className="px-6 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-mono text-sm transition-all shadow-lg hover:shadow-emerald-500/20"
+            className="px-6 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-mono text-sm transition-[background-color,box-shadow] shadow-lg hover:shadow-emerald-500/20"
           >
             RETRY INITIALIZATION
           </button>
@@ -2384,7 +2423,7 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
         <button
           type="button"
           onClick={focusOrb}
-          className="px-3 py-2 rounded-xl bg-slate-950/85 border border-emerald-500/40 hover:border-emerald-400 text-emerald-400 text-xs font-mono backdrop-blur-md transition-all active:scale-95"
+          className="px-3 py-2 rounded-xl bg-slate-950/85 border border-emerald-500/40 hover:border-emerald-400 text-emerald-400 text-xs font-mono backdrop-blur-md transition-[border-color,transform] active:scale-95"
           title="Focus NVK"
         >
           Focus
@@ -2392,7 +2431,7 @@ const CodexOrbSystem: React.FC<CodexOrbSystemProps & { nodeAnimationSpeed?: numb
         <button
           type="button"
           onClick={resetView}
-          className="px-3 py-2 rounded-xl bg-slate-950/85 border border-cyan-500/30 hover:border-cyan-400 text-cyan-400 text-xs font-mono backdrop-blur-md transition-all active:scale-95"
+          className="px-3 py-2 rounded-xl bg-slate-950/85 border border-cyan-500/30 hover:border-cyan-400 text-cyan-400 text-xs font-mono backdrop-blur-md transition-[border-color,transform] active:scale-95"
           title="Reset Viewport"
         >
           Reset

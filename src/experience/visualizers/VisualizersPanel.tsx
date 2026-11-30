@@ -17,6 +17,8 @@ import { CAPABILITIES } from '../../intelligence/capability-registry';
 import type { ResonanceEffect } from './types';
 import { resonanceEffectFromGeneration } from './types';
 import type { GlyphMutationNode, Axiom } from './types';
+import { LivePlanGraph } from './PlanGraph';
+import { LiveStageTimeline } from './StageTimeline';
 
 const ResonanceVisualizerPanel = lazy(() =>
   import('./ResonanceVisualizerPanel').then((m) => ({
@@ -110,6 +112,23 @@ export function VisualizersPanel() {
         The orb and these visualizers are how the AI and the user see each
         other. Every animation here is driven by real pipeline activity.
       </p>
+      <section style={styles.section}>
+        <h3>Live plan graph</h3>
+        <p style={styles.small}>
+          The DAG the pipeline actually planned and ran. Nodes glow while
+          running, check off when done, go red on failure — every state
+          comes from a real plan event, never a simulation.
+        </p>
+        <LivePlanGraph />
+      </section>
+      <section style={styles.section}>
+        <h3>Live stage timeline</h3>
+        <p style={styles.small}>
+          The 11 pipeline stages in order, as they actually fire, with
+          real timing. A stage stays pending until its event arrives.
+        </p>
+        <LiveStageTimeline />
+      </section>
       <section style={styles.section}>
         <h3>Resonance field</h3>
         <Suspense fallback={<p>Loading visualizer…</p>}>

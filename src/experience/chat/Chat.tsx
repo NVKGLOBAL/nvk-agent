@@ -315,6 +315,8 @@ const styles: Record<string, React.CSSProperties> = {
     textDecoration: 'underline',
     padding: 0,
   },
-  resultMeta: { fontSize: 13, color: '#8fa3b8' },
-  small: { fontSize: 13, color: '#8fa3b8' },
+  // tabular-nums (P8): tok/s, download %, and stage counts update live
+  // — fixed-width digits so they do not jitter as values change.
+  resultMeta: { fontSize: 13, color: '#8fa3b8', fontVariantNumeric: 'tabular-nums' },
+  small: { fontSize: 13, color: '#8fa3b8', fontVariantNumeric: 'tabular-nums' },
 };

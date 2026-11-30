@@ -31,6 +31,19 @@
 }
 
 /*
+ * P8 (2026-11-29): prefers-reduced-motion. The NVK title pulse is
+ * ambient opacity motion — under reduced motion it renders steady at
+ * full opacity. The plan-graph pulse is gated in PlanGraph.tsx (the
+ * animation is an inline style there, so a stylesheet rule cannot
+ * override it); the orb's WebGL motion is gated in CodexOrbSystem.tsx.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulseText {
+    animation: none;
+  }
+}
+
+/*
  * The vendored orb canvas used to be sized by three.js to the WINDOW, not
  * to its panel — so even with layout restored, the galaxy disk (drawn at
  * the centre of a viewport-tall canvas) sat as a strip near the bottom of

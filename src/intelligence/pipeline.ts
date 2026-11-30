@@ -20,7 +20,7 @@ import { permissionGate, isRestricted, RestrictedCategory } from './permissions'
 import { toolRegistry } from './tools';
 import { RunBudget } from './runBudget';
 import { PlanDAG } from './planDAG';
-import type { PlanNode, NodeResult } from './planDAG';
+import type { PlanNode, NodeResult, PlanNodeEvent } from './planDAG';
 import { runTraceStore } from './runTrace';
 import { judge } from './judge';
 import {
@@ -127,6 +127,68 @@ export function getGenerationEvents(): GenerationEvent[] {
 function recordGeneration(event: GenerationEvent): void {
   generationEvents.push(event);
   if (generationEvents.length > 20) generationEvents.splice(0, generationEvents.length - 20);
+}
+
+/**
+ * Live plan stream (v0.1.10): the plan graph + stage timeline render
+ * ONLY from these events. The pipeline emits a snapshot of the planned
+ * DAG at the planning stage (nodes + dependencies, all pending), then
+ * one node event per node as the DAG actually runs it. A panel that
+ * mounts after a run seeds from the ring buffer (last 20 plans) — same
+ * pattern as the generation-events buffer above.
+ */
+export interface PlanSnapshotNode {
+  id: string;
+  tool: string;
+  dependsOn: string[];
+}
+
+export interface PlanSnapshot {
+  runId: string;
+  at: number;
+  nodes: PlanSnapshotNode[];
+}
+
+/** A PlanDAG node event tagged with its run, so a panel never mixes two runs. */
+export interface PlanStreamNodeEvent extends PlanNodeEvent {
+  runId: string;
+}
+
+export type PlanStreamEvent =
+  | { kind: 'snapshot'; snapshot: PlanSnapshot }
+  | { kind: 'node'; event: PlanStreamNodeEvent };
+
+export interface PlanRecord {
+  snapshot: PlanSnapshot;
+  nodeEvents: PlanStreamNodeEvent[];
+}
+
+const planRecords: PlanRecord[] = [];
+const planListeners = new Set<(event: PlanStreamEvent) => void>();
+
+export function getPlanRecords(): PlanRecord[] {
+  return planRecords.map((r) => ({ snapshot: r.snapshot, nodeEvents: [...r.nodeEvents] }));
+}
+
+export function getLatestPlanRecord(): PlanRecord | null {
+  return planRecords.length > 0 ? planRecords[planRecords.length - 1] : null;
+}
+
+export function subscribeToPlanEvents(fn: (event: PlanStreamEvent) => void): () => void {
+  planListeners.add(fn);
+  return () => {
+    planListeners.delete(fn);
+  };
+}
+
+function emitPlan(event: PlanStreamEvent): void {
+  planListeners.forEach((fn) => {
+    try {
+      fn(event);
+    } catch {
+      /* plan listeners never break the pipeline */
+    }
+  });
 }
 
 export function subscribeToStages(fn: StageListener): () => void {
@@ -295,6 +357,7 @@ export async function runPipeline(
   options: PipelineOptions = {},
 ): Promise<PipelineResult> {
   const started = Date.now();
+  const runId = `run-${started}`;
   const stages: StageEvent[] = [];
   const push = (e: StageEvent) => stages.push(e);
 
@@ -489,6 +552,18 @@ export async function runPipeline(
   const plan = planNodes.length > 0
     ? planNodes.map((n) => n.id).join(' → ')
     : 'answer directly (no tool plan)';
+  // Live plan stream: snapshot the planned DAG now (all nodes pending),
+  // then the DAG's onNodeEvent reports each node as it actually runs.
+  // An intent with no tool work yields an EMPTY snapshot — never a
+  // fabricated plan.
+  const snapshot: PlanSnapshot = {
+    runId,
+    at: Date.now(),
+    nodes: planNodes.map((n) => ({ id: n.id, tool: n.tool, dependsOn: [...n.dependsOn] })),
+  };
+  planRecords.push({ snapshot, nodeEvents: [] });
+  if (planRecords.length > 20) planRecords.splice(0, planRecords.length - 20);
+  emitPlan({ kind: 'snapshot', snapshot });
   push(emit('planning', started, plan));
 
   // Capability discovery — registry lookup for what the plan needs,
@@ -578,6 +653,14 @@ export async function runPipeline(
         executeTool: async (node) => {
           const result = await toolRegistry.execute(node.tool, node.args, {});
           return { actual: result, verified: true };
+        },
+        // Live plan stream: each node event is recorded on this run's
+        // record and forwarded to subscribers (the plan graph).
+        onNodeEvent: (ev) => {
+          const streamEv: PlanStreamNodeEvent = { ...ev, runId };
+          const record = planRecords[planRecords.length - 1];
+          if (record && record.snapshot.runId === runId) record.nodeEvents.push(streamEv);
+          emitPlan({ kind: 'node', event: streamEv });
         },
         // Replan: drop the failed node and continue with the rest. The
         // failed step is never retried. Returning the remaining nodes

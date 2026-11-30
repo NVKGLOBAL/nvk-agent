@@ -298,9 +298,12 @@ test('agent context: .sol and .memory agree with the system prompt and the fixed
     assert.ok(soul.includes(fact), `.sol missing: ${fact}`);
     assert.ok(memory.includes(fact), `.memory missing: ${fact}`);
   }
-  // .memory must stay honest about the two hardest limits.
+  // .memory must stay honest about the two hardest limits: zero tools
+  // registered, and the cloud path — Gemini removed 2026-11-27, the
+  // free cloud gateway is the fallback, never a paid endpoint.
   assert.match(memory, /zero tools are registered/i);
-  assert.match(memory, /Cloud is off/i);
+  assert.match(memory, /free cloud gateway/i);
+  assert.doesNotMatch(memory, /Gemini and OpenAI providers are BLOCKED/);
 });
 
 test('agent context: loader populates the singleton and the note', () => {

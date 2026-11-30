@@ -11,6 +11,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { Color, Points, BufferGeometry, BufferAttribute, ShaderMaterial, AdditiveBlending, IcosahedronGeometry, Mesh, Vector3 } from 'three';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { gsap } from 'gsap';
+import { usePrefersReducedMotion } from '../useReducedMotion';
 import type { ResonanceEffect, ResonanceVisualizerPanelProps } from './types';
 import { useWebGL } from './webgl-context';
 
@@ -47,9 +48,13 @@ const fragmentShader = `
 const Resonator: React.FC<{ isPlaying: boolean; effects: ResonanceEffect[] }> = ({ isPlaying, effects }) => {
     const meshRef = React.useRef<Mesh>(null!);
     const lastEffectId = React.useRef<string | null>(null);
+    // P8 (2026-11-29): reduced motion — the resonator stops rotating
+    // and its time uniform freezes; a new effect still registers (its
+    // card appears in the list), it just stops flashing.
+    const reducedMotion = usePrefersReducedMotion();
 
     useFrame(({ clock }) => {
-        if (!isPlaying || !meshRef.current) return;
+        if (!isPlaying || !meshRef.current || reducedMotion) return;
         const time = clock.getElapsedTime();
         meshRef.current.rotation.x = time * 0.1;
         meshRef.current.rotation.y = time * 0.15;
@@ -61,7 +66,7 @@ const Resonator: React.FC<{ isPlaying: boolean; effects: ResonanceEffect[] }> = 
     React.useEffect(() => {
         if (effects.length > 0 && effects[effects.length - 1].id !== lastEffectId.current) {
              lastEffectId.current = effects[effects.length - 1].id;
-             if (meshRef.current) {
+             if (meshRef.current && !reducedMotion) {
                  gsap.to((meshRef.current.material as any).uniforms.u_intensity, {
                     value: 1.5,
                     duration: 0.2,
@@ -71,7 +76,7 @@ const Resonator: React.FC<{ isPlaying: boolean; effects: ResonanceEffect[] }> = 
                 });
              }
         }
-    }, [effects]);
+    }, [effects, reducedMotion]);
 
     const resonatorMaterial = React.useMemo(() => new ShaderMaterial({
         uniforms: {
@@ -116,6 +121,10 @@ const ParticleSystem: React.FC<{ effects: ResonanceEffect[], isPlaying: boolean 
     const pointsRef = React.useRef<Points>(null!);
     const particlesRef = React.useRef<Particle[]>([]);
     const lastProcessedEffectId = React.useRef<string | null>(null);
+    // P8 (2026-11-29): reduced motion — particles still spawn on a real
+    // generation event and still fade out (opacity cross-fade), they
+    // just stop drifting.
+    const reducedMotion = usePrefersReducedMotion();
 
     const particleGeometry = React.useMemo(() => new BufferGeometry(), []);
 
@@ -173,10 +182,13 @@ const ParticleSystem: React.FC<{ effects: ResonanceEffect[], isPlaying: boolean 
             if (p.life > 0) {
                 p.life -= 1;
                 
-                // Gravity towards center
-                const pull = p.position.clone().multiplyScalar(-0.0001);
-                p.velocity.add(pull);
-                p.position.add(p.velocity);
+                // Gravity towards center — skipped under reduced motion:
+                // the particle stays put and only fades.
+                if (!reducedMotion) {
+                    const pull = p.position.clone().multiplyScalar(-0.0001);
+                    p.velocity.add(pull);
+                    p.position.add(p.velocity);
+                }
                 
                 positions.push(p.position.x, p.position.y, p.position.z);
                 
@@ -216,11 +228,11 @@ export const ResonanceVisualizerPanel: React.FC<ResonanceVisualizerPanelProps> =
             <div className="flex justify-between items-center mb-4">
                  <h3 className="text-lg font-['Cinzel'] font-semibold text-slate-200">Resonance Field Visualizer</h3>
                 <div className="flex space-x-3">
-                    <button onClick={onTogglePlay} className="px-3 py-1.5 text-sm transition flex items-center whitespace-nowrap bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md">
-                        <i className={`ri-${isPlaying ? 'pause' : 'play'}-line mr-2`}></i>{isPlaying ? 'Pause' : 'Play'}
+                    <button onClick={onTogglePlay} className="px-3 py-1.5 text-sm transition-colors flex items-center whitespace-nowrap bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md">
+                        <i aria-hidden="true" className={`ri-${isPlaying ? 'pause' : 'play'}-line mr-2`}></i>{isPlaying ? 'Pause' : 'Play'}
                     </button>
-                    <button onClick={onClearEffects} className="px-3 py-1.5 text-sm transition flex items-center whitespace-nowrap bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md">
-                        <i className="ri-delete-bin-line mr-2"></i>Clear
+                    <button onClick={onClearEffects} className="px-3 py-1.5 text-sm transition-colors flex items-center whitespace-nowrap bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md">
+                        <i aria-hidden="true" className="ri-delete-bin-line mr-2"></i>Clear
                     </button>
                 </div>
             </div>

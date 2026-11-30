@@ -58,10 +58,21 @@ const NexusOriginSeal: React.FC<NexusOriginSealProps> = ({ isEntering = false })
     }, 600); // Match animation duration
   };
 
+  const handleSealKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleSealClick();
+    }
+  };
+
   return (
-    <div 
-      ref={sealRef} 
+    <div
+      ref={sealRef}
       onClick={handleSealClick}
+      onKeyDown={handleSealKeyDown}
+      role="button"
+      tabIndex={isEntering ? -1 : 0}
+      aria-label="NVK origin seal — activate the seal glow"
       className={`relative w-48 h-72 sm:w-56 sm:h-80 seal-container ${isEntering ? 'pointer-events-none' : 'cursor-pointer'}`}
     >
       <svg
@@ -92,7 +103,7 @@ const NexusOriginSeal: React.FC<NexusOriginSealProps> = ({ isEntering = false })
           textAnchor="middle"
           fill="url(#seal-gradient)"
           filter="url(#seal-glow)"
-          className={`seal-main-group transition-all duration-300 ${isEntering ? 'animate-intro-fade-out' : 'animate-seal-breathe'} ${isClickGlowing ? 'seal-click-glow-active' : ''}`}
+          className={`seal-main-group transition-opacity duration-300 ${isEntering ? 'animate-intro-fade-out' : 'animate-seal-breathe'} ${isClickGlowing ? 'seal-click-glow-active' : ''}`}
           style={isEntering ? { animationDelay: '0.5s' } : {}}
         >
           {/* ⟐ – Crystalline lattice (Center Y: 130) */}

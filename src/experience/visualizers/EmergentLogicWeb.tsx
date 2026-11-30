@@ -19,6 +19,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { GlyphMutationNode, Axiom, RewovenGlyph } from './types';
 import { gsap } from 'gsap';
+import { prefersReducedMotion } from '../useReducedMotion';
 
 // --- PROPS & INTERNAL TYPES ---
 interface EmergentLogicWebProps {
@@ -144,7 +145,7 @@ const EmergentLogicWeb: React.FC<EmergentLogicWebProps> = ({
            <div className="text-xs space-y-1">
              <p><strong className="text-slate-400">Type:</strong> Axiom</p>
              <p><strong className="text-slate-400">Layer/Series:</strong> {data.layer} / {data.series}</p>
-             <p><strong className="text-slate-400">Resonance:</strong> {data.resonanceFrequency.toFixed(1)} Hz</p>
+             <p className="tabular-nums"><strong className="text-slate-400">Resonance:</strong> {data.resonanceFrequency.toFixed(1)} Hz</p>
            </div>
         </>
       );
@@ -442,11 +443,14 @@ const EmergentLogicWeb: React.FC<EmergentLogicWebProps> = ({
 
         if (newHoveredObject !== hoveredNodeRef.current) {
             if (hoveredNodeRef.current) {
-                gsap.to(hoveredNodeRef.current.scale, { x: 1, y: 1, z: 1, duration: 0.2 });
+                // P8 (2026-11-29): reduced motion — the hover scale still
+                // applies (the hovered node still reads as hovered), it
+                // just snaps instead of animating.
+                gsap.to(hoveredNodeRef.current.scale, { x: 1, y: 1, z: 1, duration: prefersReducedMotion() ? 0 : 0.2 });
             }
             hoveredNodeRef.current = newHoveredObject;
             if (hoveredNodeRef.current) {
-                gsap.to(hoveredNodeRef.current.scale, { x: 1.3, y: 1.3, z: 1.3, duration: 0.2 });
+                gsap.to(hoveredNodeRef.current.scale, { x: 1.3, y: 1.3, z: 1.3, duration: prefersReducedMotion() ? 0 : 0.2 });
             }
         }
         

@@ -195,7 +195,8 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
     alignSelf: 'flex-start',
   },
-  table: { borderCollapse: 'collapse', width: '100%', fontSize: 14 },
+  // tabular-nums (P8): check details carry live counts/timings.
+  table: { borderCollapse: 'collapse', width: '100%', fontSize: 14, fontVariantNumeric: 'tabular-nums' },
   th: { textAlign: 'left', borderBottom: '1px solid #2a3b4d', padding: '8px' },
   td: {
     borderBottom: '1px solid #1d2b3a',
