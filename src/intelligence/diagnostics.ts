@@ -7,6 +7,7 @@
  * measured detail attached.
  */
 import { localInferenceEngine } from './inference';
+import { isWebLLMModelId } from './webllm-engine';
 import { modelRegistry } from './model-registry';
 import { registrySelfCheck } from './capability-registry';
 import { outboundCounter } from './outbound';
@@ -91,6 +92,7 @@ export function outboundDetail(tally: { total: number; byHost: Record<string, nu
 export function integrityCheck(
   engineStatus: string,
   report: WeightsIntegrityReport | null,
+  modelId?: string | null,
 ): { result: CheckResult; detail: string } {
   if (engineStatus !== 'ready') {
     return {
@@ -99,6 +101,14 @@ export function integrityCheck(
     };
   }
   if (report === null) {
+    // WebLLM manages its own model cache — no SHA-256 check runs for
+    // it, so "still running" would be a lie that never resolves.
+    if (modelId && isWebLLMModelId(modelId)) {
+      return {
+        result: 'not-wired',
+        detail: 'WebLLM manages its own model cache; no independent SHA-256 check runs for this engine — integrity unverified, never claimed.',
+      };
+    }
     return {
       result: 'not-wired',
       detail: 'Model loaded; the weights integrity check is still running — see this check again in a few seconds.',
@@ -184,12 +194,19 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
     typeof navigator !== 'undefined' && Boolean((navigator as any).gpu);
   const cores =
     typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency ?? 0) : 0;
+  // The adapter is the one actually in use: 'webgpu' is real only when
+  // the WebLLM backend loaded the 4B model. Otherwise the old wording
+  // stands (transformers.js is WASM-only in the browser).
+  const adapterDetail =
+    engine.lastAdapter === 'webgpu'
+      ? `WebGPU in use (WebLLM engine, ${engine.activeModelId ?? 'Qwen3 4B'}) · ${cores} cores.`
+      : `ONNX runtime: WASM (this transformers.js version uses WASM only in the browser). WebGPU ${webgpu ? 'present in this browser, not used' : 'not present'} · ${cores} cores.`;
   checks.push(
     cores > 0
       ? {
           name: 'Hardware adapter',
           result: 'pass',
-          detail: `ONNX runtime: WASM (this transformers.js version uses WASM only in the browser). WebGPU ${webgpu ? 'present in this browser, not used' : 'not present'} · ${cores} cores.`,
+          detail: adapterDetail,
         }
       : {
           name: 'Hardware adapter',
@@ -253,7 +270,7 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
   // the Hugging Face hub metadata (v0.1.10). A hash match is the only
   // PASS; an unmeasured, still-running or unverified check never
   // passes. See integrityCheck above.
-  const integrity = integrityCheck(engine.status, engine.lastIntegrity);
+  const integrity = integrityCheck(engine.status, engine.lastIntegrity, engine.activeModelId);
   checks.push({ name: 'Local model integrity', result: integrity.result, detail: integrity.detail });
 
   // 8. Last answer: inference path — which path answered the most

@@ -8,7 +8,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { settingsStore } from '../../intelligence/settings';
 import { modelRegistry, MODEL_CATALOG } from '../../intelligence/model-registry';
-import { localInferenceEngine } from '../../intelligence/inference';
+import { localInferenceEngine, isLowMemoryDevice } from '../../intelligence/inference';
+import {
+  WEBLLM_MODEL_ID,
+  isWebGPUAvailable,
+  isWebLLMEligible,
+} from '../../intelligence/webllm-engine';
 import { memoryStore } from '../../intelligence/memory';
 import { runTraceStore } from '../../intelligence/runTrace';
 import {
@@ -277,7 +282,15 @@ export function SettingsPanel({ relayClient }: { relayClient: AgentRelayClient |
         <h3>Local model</h3>
         <p>Active model: <strong>{settings.activeModelId}</strong></p>
         <ul>
-          {MODEL_CATALOG.map((m) => (
+          {MODEL_CATALOG.filter(
+            // The 4B WebLLM model is desktop-WebGPU only: hidden on
+            // phones and on browsers without WebGPU, so it can never be
+            // picked where it cannot run. The 0.5B model stays the
+            // default and the phone path.
+            (m) =>
+              m.id !== WEBLLM_MODEL_ID ||
+              isWebLLMEligible(isWebGPUAvailable(), isLowMemoryDevice()),
+          ).map((m) => (
             <li key={m.id}>
               <label>
                 <input

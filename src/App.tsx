@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, lazy, Suspense } from 'react';
 import { OrbHost, OrbPanel } from './experience/orb/OrbHost';
 import { Chat } from './experience/chat/Chat';
 import { SettingsPanel } from './experience/chat/SettingsPanel';
@@ -15,6 +15,12 @@ import {
 } from './intelligence/relayAdapter';
 import { localInferenceEngine } from './intelligence/inference';
 import { RiskTierHUD } from './experience/chat/RiskTierHUD';
+
+// AETHER Phase 1 Step 2 pilot page: lazy so it stays out of the main
+// bundle, mounted only on ?pilot=webllm-4b (measurement only — it
+// replaces the whole app while it runs so the 3D orb does not compete
+// with the model for the GPU).
+const WebLLMPilot = lazy(() => import('./experience/chat/WebLLMPilot'));
 
 const TABS: { id: OrbPanel; label: string }[] = [
   { id: 'chat', label: 'Chat' },
@@ -81,6 +87,19 @@ export default function App() {
     setChatPrefill({ text, nonce: Date.now() });
     setPanel('chat');
   };
+
+  // Pilot page: ?pilot=webllm-4b replaces the whole app (measurement
+  // only, never the default view).
+  if (
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('pilot') === 'webllm-4b'
+  ) {
+    return (
+      <Suspense fallback={<div>Loading pilot…</div>}>
+        <WebLLMPilot />
+      </Suspense>
+    );
+  }
 
   return (
     <div style={styles.page}>
@@ -152,7 +171,7 @@ export default function App() {
       </main>
 
       <footer style={styles.footer}>
-        NVK Agent v0.1.10 — local-first preview. Local inference first;
+        NVK Agent v0.1.11 — local-first preview. Local inference first;
         answers via the free cloud gateway by default (turn it off in
         Settings for local-only). No capability is claimed without evidence —
         see Diagnostics → Capability matrix.

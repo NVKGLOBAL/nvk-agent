@@ -17,6 +17,12 @@
  */
 import { pipeline, env } from '@xenova/transformers';
 import {
+  WebLLMInferenceEngine,
+  WEBLLM_MODEL_NAME,
+  isWebGPUAvailable,
+  isWebLLMModelId,
+} from './webllm-engine';
+import {
   fetchHubWeightsMeta,
   formatBytes,
   verifyCachedWeights,
@@ -182,7 +188,9 @@ export interface EngineState {
    * Adapter actually in use for the last load. transformers.js 2.17.2 runs
    * WASM only in the browser (its onnx.js executionProviders are ['wasm'];
    * 'webgpu' is commented out) — so this is 'wasm' in the browser and
-   * 'cpu' in Node. Never 'webgpu' until the library actually uses it.
+   * 'cpu' in Node for the Transformers backend. 'webgpu' is real only
+   * for the WebLLM backend (AETHER Phase 1 Step 2), which runs Qwen3-4B
+   * on WebGPU. Never 'webgpu' from navigator.gpu presence alone.
    */
   lastAdapter: 'webgpu' | 'wasm' | 'cpu' | null;
   /**
@@ -260,6 +268,14 @@ type ProgressCallback = (p: {
 export class LocalInferenceEngine {
   private generator: any = null;
   private activeModelId: string | null = null;
+  /**
+   * Which backend owns the loaded model. The dispatcher routes load /
+   * generate / isReady / getState to it. 'webllm' = Qwen3-4B via
+   * WebLLM/WebGPU (AETHER Phase 1 Step 2); 'transformers' = the
+   * Transformers.js path. Null until the first load.
+   */
+  private activeBackend: 'transformers' | 'webllm' | null = null;
+  private webllmEngine: WebLLMInferenceEngine | null = null;
   private state: EngineState = {
     status: 'idle',
     activeModelId: null,
@@ -295,10 +311,19 @@ export class LocalInferenceEngine {
   }
 
   getState(): EngineState {
+    // The active backend owns the state while it is loaded — the
+    // WebLLM engine reports its own adapter (webgpu), tok/s, and
+    // progress; the shared state covers the Transformers path.
+    if (this.activeBackend === 'webllm' && this.webllmEngine) {
+      return this.webllmEngine.getState();
+    }
     return { ...this.state };
   }
 
   isReady(): boolean {
+    if (this.activeBackend === 'webllm') {
+      return this.webllmEngine?.isReady() ?? false;
+    }
     return this.state.status === 'ready' && this.generator !== null;
   }
 
@@ -316,6 +341,39 @@ export class LocalInferenceEngine {
     onProgress?: ProgressCallback,
     opts: { hubMeta?: HubWeightsFile[] | null } = {},
   ): Promise<boolean> {
+    // WebLLM 4B path (AETHER Phase 1 Step 2): dispatched BEFORE the
+    // Transformers path. A WebLLM id never falls through to doLoad —
+    // doLoad silently substitutes INFERENCE_MODELS[0] (0.5B) for an
+    // unknown id, and a 4B selection loading 0.5B silently would be a
+    // lie. No WebGPU on this device fails loudly instead (the 0.5B
+    // model stays the fallback the user picks, never a silent swap).
+    if (isWebLLMModelId(modelId)) {
+      if (this.webllmEngine?.isReady() && this.activeModelId === modelId) {
+        this.state = {
+          ...this.state,
+          status: 'ready',
+          statusMessage: `${WEBLLM_MODEL_NAME} ready (WEBGPU).`,
+        };
+        this.notify();
+        return true;
+      }
+      if (!isWebGPUAvailable()) {
+        this.state = {
+          ...this.state,
+          status: 'failed',
+          statusMessage: `${WEBLLM_MODEL_NAME} needs WebGPU (desktop Chrome/Edge). This device has no WebGPU — the Qwen 1.5 0.5B model is the fallback.`,
+        };
+        this.notify();
+        return false;
+      }
+      if (this.loading) return this.loading;
+      this.loading = this.doLoadWebLLM(modelId, onProgress);
+      try {
+        return await this.loading;
+      } finally {
+        this.loading = null;
+      }
+    }
     if (this.generator && this.activeModelId === modelId) {
       this.state = { ...this.state, status: 'ready', statusMessage: 'Model ready.' };
       this.notify();
@@ -331,12 +389,41 @@ export class LocalInferenceEngine {
     }
   }
 
+  /**
+   * WebLLM load path. Creates the engine lazily (its @mlc-ai/web-llm
+   * import is dynamic, so the Transformers path never pays the bundle
+   * cost) and hands the load to it. The engine owns its state; getState()
+   * reads it through while this backend is active.
+   */
+  private async doLoadWebLLM(
+    modelId: string,
+    onProgress?: ProgressCallback,
+  ): Promise<boolean> {
+    if (!this.webllmEngine) {
+      this.webllmEngine = new WebLLMInferenceEngine(AGENT_SYSTEM_PROMPT);
+    }
+    // Switching backends frees the other one — a 460 MB WASM model and
+    // a 3.4 GB VRAM model must never sit resident together.
+    this.generator = null;
+    this.activeBackend = 'webllm';
+    this.activeModelId = modelId;
+    const ok = await this.webllmEngine.load(modelId, onProgress);
+    if (ok) {
+      this.state = this.webllmEngine.getState();
+      this.notify();
+    }
+    return ok;
+  }
+
   private async doLoad(
     modelId: string,
     onProgress?: ProgressCallback,
     opts: { hubMeta?: HubWeightsFile[] | null } = {},
   ): Promise<boolean> {
     const model = INFERENCE_MODELS.find((m) => m.id === modelId) ?? INFERENCE_MODELS[0];
+    // Switching backends frees the other one (see doLoadWebLLM).
+    this.webllmEngine?.unload();
+    this.webllmEngine = null;
     // THE FIX (2026-11-21 browser bug): the private field is what generate()
     // reads to find the model and apply its chat template. v0.1.0 only set
     // the *state* copy here, so generate() always saw null, skipped the
@@ -344,6 +431,7 @@ export class LocalInferenceEngine {
     // empty replies in the browser while Node (which applied the template
     // directly) passed. Both are set now.
     this.activeModelId = model.id;
+    this.activeBackend = 'transformers';
 
     // Low-memory devices (iPhone/iPad, <= 4 GB RAM): cap WASM threads to
     // lower peak memory during session creation — the moment iOS kills the
@@ -496,6 +584,14 @@ export class LocalInferenceEngine {
    * tokens/s is measured from the real generation wall time.
    */
   async generate(prompt: string, options: GenerateOptions = {}): Promise<GenerateResult> {
+    // WebLLM backend owns generation while it is active — the prompt
+    // goes to the 4B model with its own system prompt + thinking off.
+    if (this.activeBackend === 'webllm' && this.webllmEngine) {
+      if (!this.webllmEngine.isReady()) {
+        throw new ModelNotLoadedError();
+      }
+      return this.webllmEngine.generate(prompt, options);
+    }
     if (!this.generator || this.state.status !== 'ready') {
       throw new ModelNotLoadedError();
     }
@@ -584,7 +680,10 @@ export class LocalInferenceEngine {
 
   unload(): void {
     this.generator = null;
+    this.webllmEngine?.unload();
+    this.webllmEngine = null;
     this.activeModelId = null;
+    this.activeBackend = null;
     this.state = {
       status: 'idle',
       activeModelId: null,

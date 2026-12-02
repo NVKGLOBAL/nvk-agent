@@ -122,6 +122,29 @@ export const MODEL_CATALOG: ModelDescriptor[] = [
     isLoaded: false,
     isRecommended: false,
   },
+  // AETHER Phase 1 Step 2 (2026-12-02): the WebLLM 4B model. NOT a
+  // Transformers.js model — the engine dispatcher in inference.ts
+  // routes this id to the WebLLM backend; doLoad never sees it.
+  // Opt-in only, desktop WebGPU only, and UNMEASURED until the pilot
+  // (?pilot=webllm-4b) runs on a real desktop: decode tok/s and
+  // tool-call JSON parse rate are unknown, and the entry says so.
+  // The 0.5B model stays the default and the phone path.
+  {
+    id: 'Qwen3-4B-q4f16_1-MLC',
+    name: 'Qwen3 4B Instruct (WebLLM)',
+    family: 'Qwen',
+    parameters: '4B',
+    downloadSizeMb: 2500,
+    requiredRamGb: 4.0,
+    runtime: 'webgpu',
+    quantization: 'q4f16',
+    description:
+      'Experimental WebLLM pilot (AETHER Phase 1 Step 2). Desktop Chrome/Edge with WebGPU only — ~2.5 GB download, 3.4 GB VRAM. Decode speed and tool-call parse rate are UNMEASURED on this device until the pilot runs (see aether-webllm-4b-pilot-2026-12-02.md). Phone stays on the 0.5B model.',
+    expectedSha256: null,
+    isInstalled: false,
+    isLoaded: false,
+    isRecommended: false,
+  },
 ];
 
 export const MILESTONE_10_PROMPT = 'What is 2+2? Answer in one word.';

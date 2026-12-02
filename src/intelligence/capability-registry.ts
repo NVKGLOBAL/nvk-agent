@@ -45,6 +45,16 @@ export const CAPABILITIES: Capability[] = [
     notes: 'Default model Xenova/Qwen1.5-0.5B-Chat. No smaller model that answers 2+2 was found (SmolLM 401, Flan-77M fails, distilgpt2 counts). Browser cache ON; WASM threads capped to 2 on low-memory devices; honest low-memory warning before download.',
   },
   {
+    id: 'local-inference-webllm-4b',
+    name: 'Local inference, 4B (WebLLM, desktop WebGPU)',
+    layer: 'Intelligence',
+    status: 'PARTIAL',
+    evidence:
+      'WebLLM engine path shipped 2026-12-02 (AETHER Phase 1 Step 2): Qwen3-4B-q4f16_1-MLC loads in desktop Chrome via WebGPU; the 0.5B Transformers.js path stays the default and the fallback. No desktop measurement yet — decode tok/s and tool-call JSON parse rate are unmeasured until the ?pilot=webllm-4b run on a real desktop; the pilot page and 20-task set are in the build. WebLLM 0.2.89 needs no cross-origin isolation (verified in the installed package: no SharedArrayBuffer requirement), so GitHub Pages hosting is not a blocker.',
+    lastVerified: null,
+    notes: 'Opt-in only: the default model stays Qwen1.5-0.5B-Chat. The 4B entry is hidden in Settings when the device has no WebGPU or is low-memory (phone). Pilot gates: decode ≥30 tok/s measured, parse rate ≥95% on the 20-task set.',
+  },
+  {
     id: 'milestone-10-validation',
     name: 'Milestone-10 validation test (2+2 → 4)',
     layer: 'Intelligence',
