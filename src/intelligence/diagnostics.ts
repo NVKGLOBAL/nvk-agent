@@ -11,6 +11,10 @@ import { modelRegistry } from './model-registry';
 import { registrySelfCheck } from './capability-registry';
 import { outboundCounter } from './outbound';
 import { settingsStore } from './settings';
+import { getGenerationEvents, type GenerationEvent } from './pipeline';
+import { describeRoute } from './router';
+import { listServerMemories } from './sharedMemory';
+import type { WeightsIntegrityReport } from './model-integrity';
 
 export type CheckResult = 'pass' | 'fail' | 'not-wired';
 
@@ -74,6 +78,70 @@ export function outboundDetail(tally: { total: number; byHost: Record<string, nu
   return `${tally.total} requests: ${Object.entries(tally.byHost)
     .map(([h, n]) => `${h} (${n})`)
     .join(', ')}.`;
+}
+
+/**
+ * Detail + result for the "Local model integrity" check. The check
+ * FAILS when no model is loaded (integrity unmeasured — the same
+ * honesty as the "Local model loaded" check), reports not-wired while
+ * the post-load hash is still running or the hub metadata was
+ * unreachable, PASSES only on a SHA-256 match against hub metadata,
+ * and FAILS on a size/SHA mismatch. Pure function, tested.
+ */
+export function integrityCheck(
+  engineStatus: string,
+  report: WeightsIntegrityReport | null,
+): { result: CheckResult; detail: string } {
+  if (engineStatus !== 'ready') {
+    return {
+      result: 'fail',
+      detail: `No model loaded (state: ${engineStatus}) — weights integrity unmeasured.`,
+    };
+  }
+  if (report === null) {
+    return {
+      result: 'not-wired',
+      detail: 'Model loaded; the weights integrity check is still running — see this check again in a few seconds.',
+    };
+  }
+  if (report.overall === 'verified') {
+    return { result: 'pass', detail: report.detail };
+  }
+  if (report.overall === 'mismatch') {
+    return { result: 'fail', detail: report.detail };
+  }
+  return { result: 'not-wired', detail: report.detail };
+}
+
+/**
+ * Detail + result for the "Last answer: inference path" check. The
+ * check states plainly which path answered the most recent run —
+ * local model, free cloud gateway, owner cloud key, or demo mode —
+ * with the evidence id that proves it. No run yet this session is
+ * not-wired, never a claim about a run that never happened. A demo-mode
+ * run still PASSES this check (the check measures the path, it does
+ * not grade it — the "Local model loaded" check already fails for
+ * demo mode). Pure function, tested.
+ */
+export function lastAnswerCheck(
+  gen: GenerationEvent | null,
+): { result: CheckResult; detail: string } {
+  if (!gen) {
+    return {
+      result: 'not-wired',
+      detail: 'No run yet this session — send a message and this check names the path that answered it.',
+    };
+  }
+  const path = describeRoute(gen.route, gen.modelId, gen.demoMode);
+  const rate = gen.gatewayCharsPerSecond !== null
+    ? ` · gateway answered ${gen.gatewayCharsPerSecond} chars/s`
+    : gen.tokensPerSecond !== null
+      ? ` · local generation ${gen.tokensPerSecond} tok/s`
+      : '';
+  return {
+    result: 'pass',
+    detail: `Last answer via ${path}${rate}${gen.evidenceId ? ` — evidence ${gen.evidenceId}` : ' — no evidence stored (blocked run)'}.`,
+  };
 }
 
 export async function runDiagnostics(): Promise<DiagnosticsReport> {
@@ -180,6 +248,55 @@ export async function runDiagnostics(): Promise<DiagnosticsReport> {
     result: regStatus === 'READY' ? 'pass' : regStatus === 'FAILED' ? 'fail' : 'not-wired',
     detail: `${regStatus}: ${modelRegistry.getStatusMessage()}`,
   });
+
+  // 7. Local model integrity — cached weights size + SHA-256 against
+  // the Hugging Face hub metadata (v0.1.10). A hash match is the only
+  // PASS; an unmeasured, still-running or unverified check never
+  // passes. See integrityCheck above.
+  const integrity = integrityCheck(engine.status, engine.lastIntegrity);
+  checks.push({ name: 'Local model integrity', result: integrity.result, detail: integrity.detail });
+
+  // 8. Last answer: inference path — which path answered the most
+  // recent run, with its evidence id. The path is read from the
+  // recorded generation event, never inferred from settings (a
+  // setting says what COULD answer; the event says what DID).
+  const gens = getGenerationEvents();
+  const lastAnswer = lastAnswerCheck(gens.length > 0 ? gens[gens.length - 1] : null);
+  checks.push({ name: 'Last answer: inference path', result: lastAnswer.result, detail: lastAnswer.detail });
+
+  // 9. Shared memory (CODEXA /memory) — a live list call against the
+  // Worker's memory endpoint. Pass carries the stored item count under
+  // this device's memory key; not-configured (no KV binding) is
+  // not-wired, never a pass; unreachable is a fail. The check never
+  // writes — it only lists.
+  try {
+    const mem = await listServerMemories();
+    if (!mem.configured) {
+      checks.push({
+        name: 'Shared memory (CODEXA /memory)',
+        result: 'not-wired',
+        detail: 'Server memory is not configured on the Worker (no KV binding) — memories stay on this device.',
+      });
+    } else if (mem.ok) {
+      checks.push({
+        name: 'Shared memory (CODEXA /memory)',
+        result: 'pass',
+        detail: `Worker memory endpoint live; ${mem.count ?? 0} item(s) stored under this device's memory key.`,
+      });
+    } else {
+      checks.push({
+        name: 'Shared memory (CODEXA /memory)',
+        result: 'fail',
+        detail: `Worker memory endpoint answered with an error: ${mem.error ?? 'request_failed'}.`,
+      });
+    }
+  } catch (err) {
+    checks.push({
+      name: 'Shared memory (CODEXA /memory)',
+      result: 'fail',
+      detail: `Worker memory endpoint unreachable: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
 
   const overall: CheckResult = checks.some((c) => c.result === 'fail')
     ? 'fail'

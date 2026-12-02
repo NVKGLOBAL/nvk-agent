@@ -56,8 +56,14 @@ export interface RewovenGlyph {
  * Map a completed pipeline run to a resonance effect (v0.1.4). Pure
  * function so the mapping is testable: the panel seeds from stored
  * generation events on mount AND from live stage events while open — both
- * paths must build the same effect. Intensity is measured tok/s (capped
- * at 1); demo-mode runs carry no tok/s and read as source "demo mode".
+ * paths must build the same effect. Intensity is measured activity:
+ * local runs use measured tok/s (capped at 1 via /50); gateway runs use
+ * the measured gateway rate (answer chars per second of gateway
+ * latency, capped at 1 via /250 — a typical gateway answer of ~500
+ * chars in ~3 s reads ~0.7). Demo-mode runs carry no rate and read as
+ * source "demo mode" with intensity 0 — an honest zero, never a
+ * simulated shimmer. Characters are counted, never estimated as
+ * tokens: a token estimate would be a fabrication.
  */
 export function resonanceEffectFromGeneration(ev: {
   id: string;
@@ -66,15 +72,23 @@ export function resonanceEffectFromGeneration(ev: {
   tokensPerSecond: number | null;
   elapsedMs: number;
   demoMode: boolean;
+  route?: string;
+  gatewayCharsPerSecond?: number | null;
 }): ResonanceEffect {
+  const isGateway = !ev.demoMode && (ev.route === 'cloud-gateway' || ev.gatewayCharsPerSecond != null);
+  const intensity = isGateway
+    ? Math.min(1, (ev.gatewayCharsPerSecond ?? 0) / 250)
+    : Math.min(1, (ev.tokensPerSecond ?? 0) / 50);
   return {
     id: `fx-${ev.id}`,
-    source: ev.demoMode ? 'demo mode' : (ev.modelId ?? 'demo mode'),
+    source: ev.demoMode ? 'demo mode' : isGateway ? 'cloud gateway (Kilo)' : (ev.modelId ?? 'demo mode'),
     text: ev.demoMode
       ? 'Demo-mode result stored as evidence (no model loaded).'
-      : 'Pipeline result stored as evidence.',
+      : isGateway
+        ? 'Gateway answer stored as evidence.'
+        : 'Pipeline result stored as evidence.',
     time: new Date(ev.at).toLocaleTimeString(),
-    intensity: Math.min(1, (ev.tokensPerSecond ?? 0) / 50),
+    intensity,
     duration: `${(ev.elapsedMs / 1000).toFixed(1)}`,
     borderColorClass: 'border-emerald-400',
     textColorClass: 'text-emerald-300',

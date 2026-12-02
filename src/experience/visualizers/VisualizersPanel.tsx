@@ -5,14 +5,14 @@
  * next generation beyond Muse and other AIs. Both visualizers here are fed
  * REAL data:
  *   - ResonanceVisualizerPanel: one ResonanceEffect per completed pipeline
- *     generation (source = the model, intensity = measured tok/s).
+ *     generation (source = the model or the gateway, intensity = measured
+ *     tok/s for local runs, measured gateway chars/s for gateway runs).
  *   - EmergentLogicWeb: the capability registry as axioms, the 11 pipeline
  *     stages as glyph nodes (entropy = share of the last run's stage time).
  *     Resonance frequency is 0.0 Hz everywhere — unmeasured, labelled so.
  */
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { subscribeToStages, getGenerationEvents } from '../../intelligence/pipeline';
-import { localInferenceEngine } from '../../intelligence/inference';
+import { subscribeToStages, getGenerationEvents, subscribeToGenerations } from '../../intelligence/pipeline';
 import { CAPABILITIES } from '../../intelligence/capability-registry';
 import type { ResonanceEffect } from './types';
 import { resonanceEffectFromGeneration } from './types';
@@ -63,23 +63,15 @@ export function VisualizersPanel() {
         })),
       );
     }
+    const unsubGen = subscribeToGenerations((event) => {
+      // v0.1.10: the finished GenerationEvent carries the route, the
+      // evidence id and the measured activity rate — the panel no
+      // longer guesses from the engine state, which read 0 for every
+      // gateway run (the engine never generated locally). The same
+      // mapping seeds from past runs above, so both paths agree.
+      setEffects((prev) => [...prev.slice(-19), resonanceEffectFromGeneration(event)]);
+    });
     const unsub = subscribeToStages((event) => {
-      if (event.stage === 'result') {
-        const engine = localInferenceEngine.getState();
-        const effect: ResonanceEffect = {
-          id: `fx-${Date.now()}`,
-          source: engine.activeModelId ?? 'demo mode',
-          text: 'Pipeline result stored as evidence.',
-          time: new Date().toLocaleTimeString(),
-          intensity: Math.min(1, (engine.lastTokensPerSecond ?? 0) / 50),
-          duration: `${(event.elapsedMs / 1000).toFixed(1)}`,
-          borderColorClass: 'border-emerald-400',
-          textColorClass: 'text-emerald-300',
-          valueColorClass: 'text-emerald-200',
-          colorProfile: '#00FFB3',
-        };
-        setEffects((prev) => [...prev.slice(-19), effect]);
-      }
       // Glyph nodes: pipeline stages, entropy = elapsed share of this run.
       setGlyphs((prev) => {
         const total = Math.max(1, event.elapsedMs);
@@ -93,7 +85,10 @@ export function VisualizersPanel() {
         return [...rest, node];
       });
     });
-    return unsub;
+    return () => {
+      unsubGen();
+      unsub();
+    };
   }, []);
 
   const axioms: Axiom[] = CAPABILITIES.map((c) => ({

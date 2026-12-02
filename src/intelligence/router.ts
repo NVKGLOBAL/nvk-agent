@@ -22,6 +22,22 @@ export const NVK_GATEWAY_BASE = 'https://codexa.nvkglobal.workers.dev';
 
 export type Route = 'local' | 'cloud-openai' | 'cloud-gateway';
 
+/**
+ * Plain-language label for the inference path that answered a run —
+ * what Diagnostics and Chat show, so the user never has to decode a
+ * route string. 'local' with no loaded model is demo mode, said so.
+ */
+export function describeRoute(route: string, modelId: string | null, demoMode = false): string {
+  if (demoMode) return 'demo mode — no model answered';
+  if (route === 'local') return `local model ${modelId ?? '(unknown model)'}`;
+  if (route === 'cloud-gateway') {
+    const tier = modelId?.startsWith('cloud:gateway:') ? modelId.slice('cloud:gateway:'.length) : '';
+    return tier ? `free cloud gateway (Kilo, tier ${tier})` : 'free cloud gateway (Kilo)';
+  }
+  if (route === 'cloud-openai') return 'cloud provider (OpenAI, owner key)';
+  return route;
+}
+
 export interface RouteDecision {
   route: Route;
   reason: string;

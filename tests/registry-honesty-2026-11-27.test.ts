@@ -89,6 +89,7 @@ test('registry 2026-11-27: MD and TS stay in sync (status + evidence)', () => {
     payments: 'Payments / checkout',
     'wallet-chain': 'Wallet / chain / explorer',
     publishing: 'Publishing',
+    'shared-memory': 'Shared server memory',
     'evidence-store': 'Evidence store',
   };
   for (const c of CAPABILITIES) {
@@ -174,7 +175,12 @@ test('registry 2026-11-27: milestone-10 / local-inference pins did not move', ()
   assert.equal(getCapability('local-inference')!.lastVerified, '2026-11-22');
   assert.equal(getCapability('cloud-gateway')!.lastVerified, '2026-11-27');
   assert.equal(getCapability('nexus-orb')!.lastVerified, '2026-11-27');
-  assert.equal(getCapability('diagnostics')!.lastVerified, '2026-11-27');
+  // 2026-12-02 (v0.1.10): diagnostics was re-verified with its three new
+  // checks (integrity, last-answer path, shared memory), so its pin moved.
+  assert.equal(getCapability('diagnostics')!.lastVerified, '2026-12-02');
+  assert.equal(getCapability('agent-pipeline')!.lastVerified, '2026-12-02');
+  assert.equal(getCapability('resonance-visualizer')!.lastVerified, '2026-12-02');
+  assert.equal(getCapability('shared-memory')!.lastVerified, '2026-12-02');
 });
 
 /* --- 6. Orb overlap + mode selector ------------------------------------ */

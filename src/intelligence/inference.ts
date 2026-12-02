@@ -10,12 +10,19 @@
  *   - Every number is measured: tokens/s comes from a real timed generation.
  *   - Progress is real download progress from the pipeline callback.
  *
- * Default model: Xenova/Qwen1.5-0.5B-Chat (text-generation, ~350 MB) —
+ * Default model: Xenova/Qwen1.5-0.5B-Chat (text-generation, ~460 MB) —
  * INFERENCE_MODELS[0]. A compact chat model that answers 2+2 correctly
  * with its chat template (validated by milestone-10). LaMini-Flan-T5-248M
  * is kept in the catalog for instruction tasks, not the default.
  */
 import { pipeline, env } from '@xenova/transformers';
+import {
+  fetchHubWeightsMeta,
+  formatBytes,
+  verifyCachedWeights,
+  type HubWeightsFile,
+  type WeightsIntegrityReport,
+} from './model-integrity';
 
 export type InferenceTask = 'text2text-generation' | 'text-generation';
 
@@ -37,7 +44,7 @@ export const INFERENCE_MODELS: InferenceModel[] = [
     id: 'Xenova/Qwen1.5-0.5B-Chat',
     name: 'Qwen 1.5 0.5B Chat',
     task: 'text-generation',
-    size: '350 MB',
+    size: '460 MB',
     description:
       'Default. Compact chat model; answers 2+2 correctly with its chat template. Validated by milestone-10.',
     chatTemplate:
@@ -99,7 +106,7 @@ export function checkMilestone10Answer(answer: string): {
  * iOS Safari exposes no deviceMemory API and kills tabs aggressively
  * (jetsam), so iPhones/iPads count as low-memory. Android with <= 4 GB
  * RAM (when known) or <= 4 cores also counts. Used to cap WASM threads
- * and to warn before a 350 MB download.
+ * and to warn before a 460 MB download.
  */
 export function isLowMemoryDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -186,7 +193,7 @@ export interface EngineState {
    * WEIGHTS-specific (v0.1.4): the old check returned true when ANY file
    * for the model was cached — a tiny config.json from a crashed partial
    * download was enough to claim "from cache, no re-download" while the
-   * 350 MB weights file still downloaded for ~3 minutes (retest #3).
+   * 460 MB weights file still downloaded for ~3 minutes (retest #3).
    * This now checks for a cached `.onnx` weights file specifically.
    */
   cachedBeforeLoad: boolean | null;
@@ -198,6 +205,28 @@ export interface EngineState {
    * "from cache" only when cachedBeforeLoad is true AND this is false.
    */
   downloadedThisLoad: boolean | null;
+  /**
+   * Expected weights size in bytes, from the Hugging Face hub metadata
+   * (see model-integrity.ts) when the caller fetched it before the load.
+   * Null when unknown — progress is then a percentage only, never a
+   * byte count invented from a stale size guess.
+   */
+  expectedDownloadBytes: number | null;
+  /**
+   * Downloaded-bytes estimate for the in-progress load: progress %
+   * applied to the hub-measured expected size. An ESTIMATE (the
+   * library reports percent, not bytes) and labelled as such wherever
+   * it is shown. Null when the expected size is unknown.
+   */
+  downloadedBytesEstimate: number | null;
+  /**
+   * Post-load integrity report: cached weights size + SHA-256 compared
+   * against the hub metadata. Computed AFTER the load succeeds (it
+   * reads the 460 MB cached file back), so it is null until the check
+   * finishes — Diagnostics says "check still running" in that window,
+   * never "verified" early.
+   */
+  lastIntegrity: WeightsIntegrityReport | null;
 }
 
 export class ModelNotLoadedError extends Error {
@@ -241,6 +270,9 @@ export class LocalInferenceEngine {
     lastAdapter: null,
     cachedBeforeLoad: null,
     downloadedThisLoad: null,
+    expectedDownloadBytes: null,
+    downloadedBytesEstimate: null,
+    lastIntegrity: null,
   };
   private listeners = new Set<() => void>();
   private loading: Promise<boolean> | null = null;
@@ -272,11 +304,17 @@ export class LocalInferenceEngine {
 
   /**
    * Load a model. Download progress is real: it comes from the pipeline's
-   * progress callback as weights arrive from the Hugging Face hub.
+   * progress callback as weights arrive from the Hugging Face hub. When
+   * the caller passes hub metadata (opts.hubMeta, fetched from the hub
+   * before the load), progress is also reported in bytes — the percent
+   * applied to the hub-measured size, labelled an estimate — and the
+   * cached weights are verified (size + SHA-256) against that metadata
+   * after the load succeeds.
    */
   async load(
     modelId: string = 'Xenova/Qwen1.5-0.5B-Chat',
     onProgress?: ProgressCallback,
+    opts: { hubMeta?: HubWeightsFile[] | null } = {},
   ): Promise<boolean> {
     if (this.generator && this.activeModelId === modelId) {
       this.state = { ...this.state, status: 'ready', statusMessage: 'Model ready.' };
@@ -285,7 +323,7 @@ export class LocalInferenceEngine {
     }
     if (this.loading) return this.loading;
 
-    this.loading = this.doLoad(modelId, onProgress);
+    this.loading = this.doLoad(modelId, onProgress, opts);
     try {
       return await this.loading;
     } finally {
@@ -296,6 +334,7 @@ export class LocalInferenceEngine {
   private async doLoad(
     modelId: string,
     onProgress?: ProgressCallback,
+    opts: { hubMeta?: HubWeightsFile[] | null } = {},
   ): Promise<boolean> {
     const model = INFERENCE_MODELS.find((m) => m.id === modelId) ?? INFERENCE_MODELS[0];
     // THE FIX (2026-11-21 browser bug): the private field is what generate()
@@ -309,7 +348,7 @@ export class LocalInferenceEngine {
     // Low-memory devices (iPhone/iPad, <= 4 GB RAM): cap WASM threads to
     // lower peak memory during session creation — the moment iOS kills the
     // tab. This is a mitigation, not a guarantee; the crash cause is
-    // unconfirmed (leading hypothesis: iOS jetsam on the 350 MB model).
+    // unconfirmed (leading hypothesis: iOS jetsam on the 460 MB model).
     if (isLowMemoryDevice()) {
       try {
         (env.backends.onnx as unknown as { wasm?: { numThreads?: number } }).wasm!.numThreads = 2;
@@ -325,6 +364,14 @@ export class LocalInferenceEngine {
     // weights are on the device; small files (config, tokenizer) do not.
     const cached = await isModelWeightsCached(model.id);
     let downloadedWeights = false;
+    // Hub-measured expected size (null when the caller could not fetch
+    // hub metadata — progress is then percent-only, never bytes from a
+    // stale guess). The old copy said 350 MB; the hub says 482,326,147
+    // bytes for the default model's weights file (2026-12-02).
+    const expectedBytes =
+      opts.hubMeta && opts.hubMeta.length > 0
+        ? opts.hubMeta.reduce((sum, f) => sum + f.sizeBytes, 0)
+        : null;
     this.state = {
       ...this.state,
       status: 'downloading',
@@ -332,6 +379,9 @@ export class LocalInferenceEngine {
       progress: 0,
       cachedBeforeLoad: cached,
       downloadedThisLoad: false,
+      expectedDownloadBytes: expectedBytes,
+      downloadedBytesEstimate: null,
+      lastIntegrity: null,
       statusMessage: cached
         ? `Loading ${model.name} weights from this device (cached)…`
         : `Downloading ${model.name} weights…`,
@@ -354,12 +404,22 @@ export class LocalInferenceEngine {
             ) {
               downloadedWeights = true;
             }
+            // Byte estimate: the library reports percent, not bytes, so
+            // bytes are the percent applied to the hub-measured size.
+            // Labelled an estimate wherever shown; null when the hub
+            // size is unknown.
+            const downloadedEstimate =
+              expectedBytes !== null ? Math.round((pct / 100) * expectedBytes) : null;
             this.state = {
               ...this.state,
               status: pct >= 100 ? 'loading' : 'downloading',
               progress: pct,
               downloadedThisLoad: downloadedWeights,
-              statusMessage: `Loading weights: ${pct}% (${info.file ?? 'model.onnx'})`,
+              downloadedBytesEstimate: downloadedEstimate,
+              statusMessage:
+                downloadedEstimate !== null && expectedBytes !== null
+                  ? `Loading weights: ${pct}% (~${formatBytes(downloadedEstimate)} of ${formatBytes(expectedBytes)}, estimate from hub size — ${info.file ?? 'model.onnx'})`
+                  : `Loading weights: ${pct}% (${info.file ?? 'model.onnx'})`,
             };
             onProgress?.({
               progress: pct,
@@ -386,6 +446,13 @@ export class LocalInferenceEngine {
         lastAdapter: adapter,
       };
       this.notify();
+      // Integrity is verified AFTER readiness: reading the 460 MB cached
+      // file back and hashing it takes seconds, and it must never delay
+      // (or break) the load itself. The state updates when the check
+      // finishes; Diagnostics says "check still running" until then.
+      // Hub metadata is fetched here when the caller did not supply it
+      // (best-effort — a null means "unverified", never a failed load).
+      void this.verifyIntegrityAfterLoad(model.id, opts.hubMeta ?? null);
       return true;
     } catch (err) {
       this.generator = null;
@@ -397,6 +464,29 @@ export class LocalInferenceEngine {
       };
       this.notify();
       return false;
+    }
+  }
+
+  /**
+   * Post-load integrity check (see the ready branch of doLoad). Never
+   * throws, never touches the load result — a failed check leaves
+   * lastIntegrity null and Diagnostics reports it honestly.
+   */
+  private async verifyIntegrityAfterLoad(
+    modelId: string,
+    hubMeta: HubWeightsFile[] | null,
+  ): Promise<void> {
+    try {
+      const meta = hubMeta ?? (await fetchHubWeightsMeta(modelId));
+      const report = await verifyCachedWeights(modelId, meta);
+      // Only record the report if this model is still the active one —
+      // a load of another model in the meantime owns the state now.
+      if (this.activeModelId === modelId) {
+        this.state = { ...this.state, lastIntegrity: report };
+        this.notify();
+      }
+    } catch {
+      /* integrity is advisory — it never breaks a loaded model */
     }
   }
 
@@ -505,6 +595,9 @@ export class LocalInferenceEngine {
       lastAdapter: null,
       cachedBeforeLoad: null,
       downloadedThisLoad: null,
+      expectedDownloadBytes: null,
+      downloadedBytesEstimate: null,
+      lastIntegrity: null,
     };
     this.notify();
   }
@@ -521,7 +614,7 @@ export class LocalInferenceEngine {
  * WEIGHTS-specific (v0.1.4): the old check returned true when ANY file for
  * the model was cached — a tiny config.json from a crashed partial
  * download was enough to claim "from cache, no re-download" while the
- * 350 MB weights file still downloaded for ~3 minutes (retest #3). A
+ * 460 MB weights file still downloaded for ~3 minutes (retest #3). A
  * cached `.onnx` key is the only signal that the weights are on-device:
  * transformers.js caches a file only after its full download, and serves
  * a cached file without progress events (tryCache short-circuits on
@@ -545,7 +638,7 @@ export const localInferenceEngine = new LocalInferenceEngine();
 // Keep Transformers.js honest about where weights may come from in the browser:
 // remote Hugging Face hub only (the browser Cache API), never local files.
 // useBrowserCache MUST stay true: v0.1.0 set it false, which meant every
-// load re-downloaded the full 350 MB — after an iPhone crash the app asked
+// load re-downloaded the full 460 MB — after an iPhone crash the app asked
 // for the whole download again, and again. With it on, a crashed load's
 // weights are already on the device and the retry loads from cache.
 if (typeof window !== 'undefined') {

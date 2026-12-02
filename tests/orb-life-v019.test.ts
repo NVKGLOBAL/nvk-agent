@@ -235,9 +235,9 @@ test('v0.1.9: no rotating poetic quotes — the original\'s quotes are not porte
   assert.equal(renderer.includes('quote'), false, 'renderer must not introduce quotes');
 });
 
-test('v0.1.9: version bump — package.json and footer read 0.1.9', () => {
+test('v0.1.10: version bump — package.json and footer read 0.1.10', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.equal(pkg.version, '0.1.9');
-  assert.ok(read('src/App.tsx').includes('NVK Agent v0.1.9'));
-  assert.equal(read('src/App.tsx').includes('NVK Agent v0.1.8'), false);
+  assert.equal(pkg.version, '0.1.10');
+  assert.ok(read('src/App.tsx').includes('NVK Agent v0.1.10'));
+  assert.equal(read('src/App.tsx').includes('NVK Agent v0.1.9'), false);
 });

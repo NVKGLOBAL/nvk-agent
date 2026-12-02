@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { runPipeline, PipelineResult } from '../../intelligence/pipeline';
+import { describeRoute } from '../../intelligence/router';
 import { localInferenceEngine, EngineState, isLowMemoryDevice, isModelWeightsCached } from '../../intelligence/inference';
 import { modelRegistry } from '../../intelligence/model-registry';
 import { settingsStore } from '../../intelligence/settings';
@@ -33,7 +34,7 @@ export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | 
     // when the model weights are already on this device, load them on
     // mount — no download, no consent needed, the weights are already
     // here. When nothing is cached, the download stays user-initiated
-    // (the 350 MB pull needs the owner's consent). This is what makes a
+    // (the 460 MB pull needs the owner's consent). This is what makes a
     // returning device open straight into a working agent instead of
     // demo mode.
     (async () => {
@@ -115,6 +116,11 @@ export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | 
             {engine.cachedBeforeLoad === true && engine.downloadedThisLoad === false && (
               <> · weights from cache (no re-download)</>
             )}
+            <br />
+            <span style={styles.small}>
+              Weights integrity:{' '}
+              {engine.lastIntegrity ? engine.lastIntegrity.detail : 'check still running — see Diagnostics.'}
+            </span>
           </p>
         ) : settings.cloudEnabled && settings.providerKey ? (
           <p>
@@ -231,7 +237,7 @@ export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | 
       {lastResult && (
         <div style={styles.resultMeta}>
           <span>
-            Route: {lastResult.route} · stages:{' '}
+            Answered by: {describeRoute(lastResult.route, lastResult.modelId, lastResult.demoMode)} · stages:{' '}
             {lastResult.stages.map((s) => s.stage).join(' → ')}
           </span>
           {lastResult.evidenceId && (

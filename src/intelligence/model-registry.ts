@@ -16,6 +16,7 @@ import {
   checkMilestone10Answer,
   localInferenceEngine,
 } from './inference';
+import { fetchHubWeightsMeta, formatBytes, type HubWeightsFile } from './model-integrity';
 
 export type RegistryStatus =
   | 'DETECTING_HARDWARE'
@@ -63,7 +64,7 @@ export const MODEL_CATALOG: ModelDescriptor[] = [
     name: 'Qwen 1.5 0.5B Chat',
     family: 'Qwen',
     parameters: '0.5B',
-    downloadSizeMb: 350,
+    downloadSizeMb: 460,
     requiredRamGb: 1.0,
     runtime: 'wasm_cpu',
     quantization: 'onnx',
@@ -200,7 +201,12 @@ export class ModelRegistry {
   /**
    * Install with explicit user consent. The download itself is the engine's
    * real load; this method only gates it on consent and runs the real
-   * milestone-10 validation before declaring READY.
+   * milestone-10 validation before declaring READY. Before the load it
+   * fetches the hub metadata (byte size + LFS SHA-256) for the weights
+   * file, so progress is reported in real bytes and the cached weights
+   * are verified against the hub afterwards. A hub fetch failure does
+   * not block the install — progress is then percent-only and the
+   * integrity verdict is "unverified", never a fabricated size.
    */
   async installWithConsent(modelId: string, consent: boolean): Promise<boolean> {
     const model = this.models.get(modelId);
@@ -214,10 +220,25 @@ export class ModelRegistry {
     }
 
     this.activeModelId = modelId;
-    this.setStatus('DOWNLOADING', `Downloading ${model.name} weights…`);
+    let hubMeta: HubWeightsFile[] | null = null;
+    try {
+      hubMeta = await fetchHubWeightsMeta(modelId);
+    } catch {
+      hubMeta = null;
+    }
+    const expectedBytes =
+      hubMeta && hubMeta.length > 0
+        ? hubMeta.reduce((sum, f) => sum + f.sizeBytes, 0)
+        : null;
+    this.setStatus(
+      'DOWNLOADING',
+      expectedBytes !== null
+        ? `Downloading ${model.name} weights (${formatBytes(expectedBytes)} expected, hub-measured${hubMeta?.[0]?.sha256 ? `, SHA-256 ${hubMeta[0].sha256.slice(0, 12)}…` : ''})…`
+        : `Downloading ${model.name} weights (hub size unknown — progress will be percent-only)…`,
+    );
     const loaded = await this.engine.load(modelId, (p) => {
       this.setStatus('DOWNLOADING', `Downloading ${model.name} weights: ${p.progress}%`);
-    });
+    }, { hubMeta });
     if (!loaded) {
       this.setStatus('FAILED', `Download failed: ${this.engine.getState().statusMessage}`);
       return false;
@@ -243,9 +264,16 @@ export class ModelRegistry {
       const check = checkMilestone10Answer(result.text);
       if (check.pass) {
         model.isLoaded = true;
+        // Integrity is computed asynchronously after the load; include
+        // it when it has already finished, otherwise say so honestly —
+        // Diagnostics carries the verdict once the check lands.
+        const integrity = this.engine.getState().lastIntegrity;
+        const integrityNote = integrity
+          ? ` Weights integrity: ${integrity.detail}`
+          : ' Weights integrity check still running — see Diagnostics.';
         this.setStatus(
           'READY',
-          `${model.name} operational — answered "2+2" with "${check.matched}" in ${result.elapsedMs} ms (${result.tokensPerSecond} tok/s). Answer: ${result.text.trim().slice(0, 80)}`,
+          `${model.name} operational — answered "2+2" with "${check.matched}" in ${result.elapsedMs} ms (${result.tokensPerSecond} tok/s). Answer: ${result.text.trim().slice(0, 80)}${integrityNote}`,
         );
         return true;
       }

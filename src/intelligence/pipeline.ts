@@ -12,6 +12,7 @@
  */
 import { localInferenceEngine } from './inference';
 import { decideRoute, generateViaCloud, generateViaGateway } from './router';
+import { saveServerMemory, LAST_RUN_MEMORY_KEY, type LastRunMemory } from './sharedMemory';
 import { getCapability } from './capability-registry';
 import { memoryStore, buildHistoryTranscript } from './memory';
 import { agentContextNote } from './agent-context';
@@ -116,6 +117,20 @@ export interface GenerationEvent {
   elapsedMs: number;
   demoMode: boolean;
   stages: StageEvent[];
+  /** Inference route that answered ('local' | 'cloud-gateway' | 'cloud-openai'). */
+  route: string;
+  /** Evidence record id for this run, or null when blocked (nothing stored). */
+  evidenceId: string | null;
+  /**
+   * Gateway activity rate, measured on the real gateway round-trip:
+   * answer characters per second of gateway latency. Null for local,
+   * demo, identity and tool runs (no gateway generation happened).
+   * This is what the resonance visualizer uses for gateway runs —
+   * local runs use tokensPerSecond, and a null here is never
+   * presented as activity. Characters are counted, never estimated
+   * as tokens: a token estimate would be a fabrication.
+   */
+  gatewayCharsPerSecond: number | null;
 }
 
 const generationEvents: GenerationEvent[] = [];
@@ -124,9 +139,34 @@ export function getGenerationEvents(): GenerationEvent[] {
   return [...generationEvents];
 }
 
+type GenerationListener = (event: GenerationEvent) => void;
+const generationListeners = new Set<GenerationListener>();
+
+/**
+ * Subscribe to completed runs (v0.1.10). Stage events fire BEFORE the
+ * run is recorded, so a panel that built its resonance effect from the
+ * 'result' stage event had to guess the run's route and rate from the
+ * engine state — and guessed 0 for every gateway run. Subscribers here
+ * get the finished GenerationEvent, with route + evidence + measured
+ * rate attached, the moment it is recorded.
+ */
+export function subscribeToGenerations(fn: GenerationListener): () => void {
+  generationListeners.add(fn);
+  return () => {
+    generationListeners.delete(fn);
+  };
+}
+
 function recordGeneration(event: GenerationEvent): void {
   generationEvents.push(event);
   if (generationEvents.length > 20) generationEvents.splice(0, generationEvents.length - 20);
+  generationListeners.forEach((fn) => {
+    try {
+      fn(event);
+    } catch {
+      /* generation listeners never break the pipeline */
+    }
+  });
 }
 
 /**
@@ -401,6 +441,10 @@ export async function runPipeline(
   // DAG runs (execution stage). `demoMode` still means "no model
   // loaded" for the run's metadata; the answer itself is real.
   let answerFromTools = false;
+  // Measured gateway activity rate for this run (chars/sec of gateway
+  // latency) — set only when the gateway actually answers. Null for
+  // local, demo, identity and tool runs.
+  let gatewayCharsPerSecond: number | null = null;
 
   if (intent === 'identity') {
     // Deterministic identity answer (2026-11-23, NvK: fixed rule until a
@@ -442,7 +486,7 @@ export async function runPipeline(
       );
       answer =
         'Demo mode — no model is loaded, so I cannot answer from intelligence yet. ' +
-        'Download a model (Qwen 1.5 0.5B Chat, ~350 MB) or connect a provider in Settings to chat for real.';
+        'Download a model (Qwen 1.5 0.5B Chat, ~460 MB) or connect a provider in Settings to chat for real.';
     } else {
       // Greedy decoding (temperature 0): the only generation config ever
       // validated to answer correctly. The v0.1.1 chat path omitted
@@ -475,8 +519,14 @@ export async function runPipeline(
     // provider key is configured — it never overrides a loaded local
     // model. Returns null when the gateway cannot serve the request;
     // that falls through to demo mode honestly, never a fake answer.
+    // The round-trip is timed so the run carries a real gateway
+    // activity rate (answer chars per second of gateway latency) —
+    // the resonance visualizer's intensity for gateway runs.
+    const gatewayStarted = Date.now();
     const gateway = await generateViaGateway(input);
     if (gateway) {
+      const gatewayElapsedMs = Math.max(1, Date.now() - gatewayStarted);
+      gatewayCharsPerSecond = Math.round((gateway.text.length / (gatewayElapsedMs / 1000)) * 10) / 10;
       modelId = `cloud:gateway:${gateway.tier}`;
       answer = gateway.text;
       push(
@@ -497,7 +547,7 @@ export async function runPipeline(
       );
       answer =
         'Demo mode — no model is loaded and the free cloud gateway could not answer right now. ' +
-        'Download a model (Qwen 1.5 0.5B Chat, ~350 MB) or connect a provider in Settings to chat for real.';
+        'Download a model (Qwen 1.5 0.5B Chat, ~460 MB) or connect a provider in Settings to chat for real.';
     }
   } else {
     const cloud = await generateViaCloud(input);
@@ -809,7 +859,34 @@ export async function runPipeline(
     elapsedMs: Date.now() - started,
     demoMode,
     stages: [...stages],
+    route: decision.route,
+    evidenceId,
+    gatewayCharsPerSecond,
   });
+
+  // Cross-system (v0.1.10): the run's evidence summary goes to the
+  // CODEXA shared-memory endpoint (Worker /memory/save) under the
+  // Agent's own memory key — best-effort, fire-and-forget, and never
+  // allowed to break the run: a dead Worker, a missing KV binding, or
+  // a refused save all fail silently here (Diagnostics reports the
+  // live state of the endpoint separately). Only the summary is saved
+  // — evidence id, route, model, intent, time — never the answer text.
+  if (evidenceId) {
+    const lastRun: LastRunMemory = {
+      evidenceId,
+      route: decision.route,
+      modelId,
+      intent,
+      at: Date.now(),
+    };
+    try {
+      void saveServerMemory(LAST_RUN_MEMORY_KEY, lastRun).catch(() => {
+        /* server memory is advisory — a failed save changes nothing */
+      });
+    } catch {
+      /* never break the run on a memory save */
+    }
+  }
 
   // Persist the turn in local memory.
   await memoryStore.appendTurn({ role: 'user', text: input, at: Date.now() });

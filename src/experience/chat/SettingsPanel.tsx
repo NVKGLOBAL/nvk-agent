@@ -12,6 +12,11 @@ import { localInferenceEngine } from '../../intelligence/inference';
 import { memoryStore } from '../../intelligence/memory';
 import { runTraceStore } from '../../intelligence/runTrace';
 import {
+  getMemoryKeyPrefix,
+  getOrCreateMemoryKey,
+  setMemoryKey,
+} from '../../intelligence/sharedMemory';
+import {
   AgentRelayClient,
   AGENT_DESKTOP_ID,
   generatePairingCode,
@@ -35,6 +40,36 @@ export function SettingsPanel({ relayClient }: { relayClient: AgentRelayClient |
   const [confirmArmed, setConfirmArmed] = useState(false);
   const [clearing, setClearing] = useState(false);
   const armTimer = useRef<number | null>(null);
+
+  // --- Server memory (CODEXA /memory) ------------------------------------
+  // The memory key is per-device until the owner pastes the same key
+  // into CODEXA: same key = same memories, different key = a separate
+  // scope. Only the first 8 chars are ever shown; copy/paste moves the
+  // full key by the owner's hand only.
+  const [memoryKeyInput, setMemoryKeyInput] = useState('');
+  const [memoryKeyNote, setMemoryKeyNote] = useState<string | null>(null);
+  const [memoryKeyCopied, setMemoryKeyCopied] = useState(false);
+
+  async function copyMemoryKey() {
+    try {
+      await navigator.clipboard.writeText(getOrCreateMemoryKey());
+      setMemoryKeyCopied(true);
+      setMemoryKeyNote('Key copied — paste it into CODEXA (Settings → Server memory) to share memories, or keep it for another device.');
+    } catch {
+      setMemoryKeyNote('Copy failed — clipboard unavailable in this browser.');
+    }
+  }
+
+  function saveMemoryKey() {
+    const value = memoryKeyInput.trim();
+    if (!value) {
+      setMemoryKeyNote('Paste a key first — or leave it blank to keep this device\'s own key.');
+      return;
+    }
+    setMemoryKey(value);
+    setMemoryKeyInput('');
+    setMemoryKeyNote(`Saved — this device now uses key ${value.slice(0, 8)}… . If this is your CODEXA key, the Agent and CODEXA now share the same server memories.`);
+  }
 
   // --- Phone control (relay) ---------------------------------------------
   const [urlInput, setUrlInput] = useState(settings.relayUrl);
@@ -492,9 +527,39 @@ export function SettingsPanel({ relayClient }: { relayClient: AgentRelayClient |
       <section style={styles.section}>
         <h3>Data</h3>
         <p style={styles.small}>
-          Memory, evidence, and settings live on this device only. No sync, no
-          telemetry.
+          Memory, evidence, and settings live on this device only by
+          default. Server memory (the CODEXA Worker /memory endpoint) is
+          off for anything but the last-run summary until a memory key is
+          shared — see below. No other sync, no telemetry.
         </p>
+        <fieldset style={styles.fieldset}>
+          <legend>Server memory</legend>
+          <p style={styles.small}>
+            This device&apos;s memory key starts with{' '}
+            <strong>{getMemoryKeyPrefix()}…</strong>. The pipeline saves
+            only the last run&apos;s summary (evidence id, route, model,
+            intent, time — never answer text) to the Worker under this
+            key. To share memories with CODEXA, paste your CODEXA key
+            here (CODEXA → Settings → Server memory → Copy key) — same
+            key, same memories. Lose the key and the server memories are
+            unreachable; the local copy on this device still works.
+          </p>
+          <div style={styles.row}>
+            <input
+              style={styles.input}
+              type="text"
+              value={memoryKeyInput}
+              onChange={(e) => setMemoryKeyInput(e.target.value)}
+              placeholder="Paste a memory key from CODEXA to share"
+              aria-label="Memory key from CODEXA"
+            />
+            <button onClick={saveMemoryKey}>Use this key</button>
+            <button onClick={copyMemoryKey}>
+              {memoryKeyCopied ? 'Copied' : 'Copy my key'}
+            </button>
+          </div>
+          {memoryKeyNote && <p role="status">{memoryKeyNote}</p>}
+        </fieldset>
         <button onClick={resetAll} disabled={clearing}>
           {clearing
             ? 'Clearing…'

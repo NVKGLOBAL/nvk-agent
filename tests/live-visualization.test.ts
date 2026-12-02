@@ -26,9 +26,11 @@ import {
 import type { StageEvent } from '../src/intelligence/pipeline';
 import {
   runPipeline,
+  getGenerationEvents,
   getPlanRecords,
   subscribeToPlanEvents,
 } from '../src/intelligence/pipeline';
+import { resonanceEffectFromGeneration } from '../src/experience/visualizers/types';
 import { settingsStore } from '../src/intelligence/settings';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -202,4 +204,55 @@ test('.memory: the cloud line tells the truth — Gemini removed, gateway free',
   assert.match(memory, /Gemini provider path was\s*\n\s*REMOVED in the 2026-11-27 Matrix build/);
   assert.match(memory, /free cloud gateway \(Kilo/);
   assert.match(memory, /BYOK/);
+});
+
+test('gateway run (v0.1.10): the generation event carries route + measured rate + evidence', async () => {
+  // The Nov 27 gap: gateway runs recorded tokensPerSecond null, so the
+  // resonance visualizer read intensity 0 for every live answer. The
+  // pipeline now times the gateway round-trip and records the measured
+  // chars/sec, the route and the evidence id on the event.
+  settingsStore.update({ cloudEnabled: false, providerKey: null, cloudProvider: null, freeCloudEnabled: true });
+  const realFetch = globalThis.fetch;
+  let savedKey = '';
+  let savedValue: any = null;
+  (globalThis as any).fetch = async (url: string, init: any) => {
+    if (typeof url === 'string' && url.includes('/ai/generate')) {
+      return new Response(JSON.stringify({ tier: 'kilo', model: 'kilo-auto/free', text: 'Four', notice: null }), { status: 200 });
+    }
+    if (typeof url === 'string' && url.includes('/memory/save')) {
+      const body = JSON.parse(init.body);
+      savedKey = body.key;
+      savedValue = body.value;
+      return new Response(JSON.stringify({ ok: true, key: body.key }), { status: 200 });
+    }
+    throw new Error(`unexpected fetch in gateway test: ${url}`);
+  };
+  try {
+    const before = getGenerationEvents().length;
+    const result = await runPipeline('What is 2+2?');
+    assert.equal(result.demoMode, false, 'the stubbed gateway answers, so this is not demo mode');
+    assert.equal(result.answer, 'Four');
+    assert.equal(result.route, 'cloud-gateway');
+    assert.ok(result.evidenceId, 'a gateway run stores evidence');
+    const events = getGenerationEvents();
+    assert.equal(events.length, before + 1);
+    const ev = events[events.length - 1];
+    assert.equal(ev.route, 'cloud-gateway');
+    assert.equal(ev.modelId, 'cloud:gateway:kilo');
+    assert.equal(ev.evidenceId, result.evidenceId);
+    assert.equal(typeof ev.gatewayCharsPerSecond, 'number');
+    assert.ok((ev.gatewayCharsPerSecond ?? 0) > 0, 'a real gateway answer has a measured rate');
+    assert.equal(ev.tokensPerSecond, null, 'chars are counted, never estimated as tokens');
+    // Resonance: a gateway run now has real intensity, labelled honestly.
+    const effect = resonanceEffectFromGeneration(ev);
+    assert.ok(effect.intensity > 0, 'gateway intensity is no longer stuck at 0');
+    assert.equal(effect.source, 'cloud gateway (Kilo)');
+    // Cross-system: the run summary reached the memory endpoint.
+    assert.equal(savedKey, 'nvk-agent/last-run');
+    assert.equal(savedValue?.evidenceId, result.evidenceId);
+    assert.equal(savedValue?.route, 'cloud-gateway');
+  } finally {
+    globalThis.fetch = realFetch;
+    settingsStore.update({ freeCloudEnabled: true });
+  }
 });
