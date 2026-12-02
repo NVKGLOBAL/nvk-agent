@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 
 import { toolRegistry, attachPanelBus } from '../src/intelligence/tools';
 import { permissionGate } from '../src/intelligence/permissions';
+import { __resetRiskTierGateForTests } from '../src/intelligence/riskTierGate';
 import { memoryStore } from '../src/intelligence/memory';
 import { storeEvidence } from '../src/sovereign/evidence';
 import { runPipeline } from '../src/intelligence/pipeline';
@@ -171,12 +172,20 @@ test('evidence_lookup tool: an unknown id is found:false, never invented', async
 /* Permission gating — per call, through the existing gate             */
 /* ------------------------------------------------------------------ */
 
-test('permission gating: a confirm-level panel_control write is denied without approval', async () => {
+test('permission gating: panel_control writes are Tier 1 — they execute without approval (reversible sandbox state), with a toast', async () => {
+  // Risk-Tiered Approval Engine (2026-12-02): panel_control writes were
+  // confirm-level; they are now Tier 1 (sandboxed, checkpoint-restored
+  // on failure, no external effect). This test pins the deliberate
+  // downgrade — see tests/risk-tiers.test.ts for the rationale. The
+  // tool still honestly reports unavailable with no bus attached.
+  __resetRiskTierGateForTests();
   attachPanelBus(null);
-  await assert.rejects(
-    toolRegistry.execute('panel_control', { action: 'set', panelId: 'flower-of-life', property: 'color', value: 'green' }),
-    /requires explicit owner authorization \(confirm\)/,
-  );
+  const result = (await toolRegistry.execute('panel_control', { action: 'set', panelId: 'flower-of-life', property: 'color', value: 'green' })) as {
+    available: boolean;
+    reason?: string;
+  };
+  assert.equal(result.available, false);
+  assert.equal(result.reason, 'no panel bus attached');
 });
 
 test('permission gating: the same write with approval reaches the tool — and the tool is honestly unavailable', async () => {

@@ -14,6 +14,7 @@ import {
   getCurrentOrbState,
 } from './intelligence/relayAdapter';
 import { localInferenceEngine } from './intelligence/inference';
+import { RiskTierHUD } from './experience/chat/RiskTierHUD';
 
 const TABS: { id: OrbPanel; label: string }[] = [
   { id: 'chat', label: 'Chat' },
@@ -111,6 +112,7 @@ export default function App() {
 
       <main style={styles.main}>
         <OrbHost onNavigate={setPanel} />
+        <RiskTierHUD />
 
         {/* First-screen hero: what this is and what it can do, no scrolling. */}
         <section aria-label="What NVK Agent can do" style={styles.hero}>

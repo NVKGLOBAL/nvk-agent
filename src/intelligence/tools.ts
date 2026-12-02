@@ -16,6 +16,12 @@
  * fake success).
  */
 import { permissionGate, ActionCategory } from './permissions';
+import { classifyToolCall, buildToolDiff } from './riskTiers';
+import {
+  emitRiskTierTrace,
+  notifyRiskTierToast,
+  recordTier2Pending,
+} from './riskTierGate';
 import { runDiagnostics } from './diagnostics';
 import { memoryStore } from './memory';
 import { listEvidence, reverifyEvidence } from '../sovereign/evidence';
@@ -83,34 +89,59 @@ export class ToolRegistry {
   }
 
   /**
-   * Execute a tool. Restricted-category tools require a prior approval id
-   * from the permission gate; confirm/approve-level tools require one too
-   * (obtained via permissionGate.requestTool). Without one the call is
-   * refused, never run.
+   * Execute a tool, routed through the Risk-Tiered Approval Engine
+   * (2026-12-02):
+   *   Tier 0 — auto-executes; the call is logged to the observer trace.
+   *   Tier 1 — executes immediately; a dismissible toast is surfaced.
+   *   Tier 2 — requires a prior approval id from the permission gate.
+   *     Without one the call is refused AND a pending-diff record is
+   *     filed, so the HUD can show WHAT is waiting for sign-off.
+   * No tier may auto-execute a Tier 2 action; unknown tools fail closed
+   * to Tier 2 via the classifier.
    */
   async execute(name: string, input: unknown, ctx: ToolContext = {}): Promise<unknown> {
     const tool = this.tools.get(name);
     if (!tool) throw new Error(`Unknown tool: ${name}`);
-    if (
-      (tool.category === 'financial' ||
-        tool.category === 'payment' ||
-        tool.category === 'publishing' ||
-        tool.category === 'destructive' ||
-        tool.category === 'external-account') &&
-      (!ctx.approvalId || !permissionGate.isApproved(ctx.approvalId))
-    ) {
-      throw new Error(
-        `Tool '${name}' requires explicit owner authorization. Request approval first.`,
-      );
-    }
-    const effectivePermission = tool.permissionForInput?.(input) ?? tool.permission;
-    if (
-      (effectivePermission === 'confirm' || effectivePermission === 'approve') &&
-      (!ctx.approvalId || !permissionGate.isApproved(ctx.approvalId))
-    ) {
-      throw new Error(
-        `Tool '${name}' requires explicit owner authorization (${effectivePermission}). Request approval first.`,
-      );
+    const classification = classifyToolCall(
+      name,
+      input,
+      tool.category,
+      tool.permission,
+      tool.permissionForInput,
+    );
+    if (classification.tier === 2) {
+      // Fail closed: EVERY Tier 2 call needs a prior approval id — the
+      // tier alone decides, not the permission label, so a future tool
+      // the classifier defaults to Tier 2 can never slip through on a
+      // 'none' permission.
+      if (!ctx.approvalId || !permissionGate.isApproved(ctx.approvalId)) {
+        const pending = recordTier2Pending({
+          action: `tool:${name}`,
+          diff: buildToolDiff(name, input),
+          rationale: classification.rationale,
+        });
+        throw new Error(
+          `Tool '${name}' requires explicit owner authorization (Tier 2). ` +
+            `Pending approval ${pending.id} — see the approval card for the exact change. ` +
+            `Approve it there, then re-run with the approval.`,
+        );
+      }
+    } else if (classification.tier === 1) {
+      notifyRiskTierToast({
+        action: `tool:${name}`,
+        tier: 1,
+        intent: 'soft-flag',
+        actionDetail: `Ran ${name} now (Tier 1 — non-destructive, no sign-off needed)`,
+        state: 'executed; surfaced as a dismissible toast',
+      });
+    } else {
+      emitRiskTierTrace({
+        action: `tool:${name}`,
+        tier: 0,
+        intent: 'auto',
+        actionDetail: `Ran ${name} (Tier 0 — read-only / sandboxed)`,
+        state: 'executed; logged to the observer trace',
+      });
     }
     return tool.handler(input, ctx);
   }
