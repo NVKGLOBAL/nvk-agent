@@ -69,6 +69,7 @@ test('registry 2026-11-27: MD and TS stay in sync (status + evidence)', () => {
   const mdName: Record<string, string> = {
     'local-inference': 'Local inference',
     'local-inference-webllm-4b': 'Local inference, 4B',
+    'local-inference-sidecar-8b': 'Local inference, 8B',
     'milestone-10-validation': 'Milestone-10 validation test',
     'agent-pipeline': 'Agent pipeline',
     'capability-registry': 'Capability registry',

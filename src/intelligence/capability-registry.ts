@@ -55,6 +55,16 @@ export const CAPABILITIES: Capability[] = [
     notes: 'Opt-in only: the default model stays Qwen1.5-0.5B-Chat. The 4B entry is hidden in Settings when the device has no WebGPU or is low-memory (phone). Pilot gates: decode ≥30 tok/s measured, parse rate ≥95% on the 20-task set.',
   },
   {
+    id: 'local-inference-sidecar-8b',
+    name: 'Local inference, 8B (native sidecar, Ollama on this machine)',
+    layer: 'Intelligence',
+    status: 'PARTIAL',
+    evidence:
+      'Sidecar engine path shipped 2026-12-02 (AETHER Phase 1 Step 3): Qwen3-8B via Ollama at 127.0.0.1:11434 (loopback only, native /api/chat, logprob capture, no auto-pull). Unit-tested with a stubbed fetch (health, tags, chat, truncation, logprob math); the dispatcher routes qwen3:8b / qwen3:4b to the sidecar backend and fails loudly when Ollama is absent. NOT proven live: no Ollama server exists in this environment and no Mac has run the handshake (contract §7) — decode tok/s, logprobMean, and the second-model judge agreement rate are all unmeasured until then.',
+    lastVerified: null,
+    notes: 'Opt-in only: the default model stays Qwen1.5-0.5B-Chat. Sidecar entries are desktop-only (no sidecar on phones). The second-model judge runs only when the sidecar is the active backend; the deterministic verdict always stands.',
+  },
+  {
     id: 'milestone-10-validation',
     name: 'Milestone-10 validation test (2+2 → 4)',
     layer: 'Intelligence',

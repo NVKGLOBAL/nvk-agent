@@ -23,6 +23,10 @@ import {
   isWebLLMModelId,
 } from './webllm-engine';
 import {
+  SidecarInferenceEngine,
+  isSidecarModelId,
+} from './sidecar-engine';
+import {
   fetchHubWeightsMeta,
   formatBytes,
   verifyCachedWeights,
@@ -190,9 +194,11 @@ export interface EngineState {
    * 'webgpu' is commented out) — so this is 'wasm' in the browser and
    * 'cpu' in Node for the Transformers backend. 'webgpu' is real only
    * for the WebLLM backend (AETHER Phase 1 Step 2), which runs Qwen3-4B
-   * on WebGPU. Never 'webgpu' from navigator.gpu presence alone.
+   * on WebGPU. 'sidecar' is real only for the sidecar backend (AETHER
+   * Phase 1 Step 3), the Ollama server on this machine. Never 'webgpu'
+   * from navigator.gpu presence alone.
    */
-  lastAdapter: 'webgpu' | 'wasm' | 'cpu' | null;
+  lastAdapter: 'webgpu' | 'wasm' | 'cpu' | 'sidecar' | null;
   /**
    * Whether the model weights were already in the browser Cache API when
    * the last load started. Null until a load runs. A crash no longer means
@@ -250,6 +256,13 @@ export interface GenerateOptions {
   maxNewTokens?: number;
   temperature?: number;
   onToken?: (token: string) => void;
+  /**
+   * Constrain the reply to JSON (format:"json"). Only the sidecar
+   * backend reads this — tool-call replies and the model judge pass
+   * true; free-text chat omits it. The Transformers and WebLLM paths
+   * ignore it.
+   */
+  formatJson?: boolean;
 }
 
 export interface GenerateResult {
@@ -257,6 +270,14 @@ export interface GenerateResult {
   tokensPerSecond: number;
   elapsedMs: number;
   modelId: string;
+  /**
+   * Logprob stats, set only by the sidecar backend (native /api/chat
+   * logprobs). Absent everywhere else — confidence unknown, never
+   * invented. No threshold is applied to these values anywhere.
+   */
+  logprobMean?: number | null;
+  logprobMinGap?: number | null;
+  logprobAvailable?: boolean;
 }
 
 type ProgressCallback = (p: {
@@ -271,11 +292,13 @@ export class LocalInferenceEngine {
   /**
    * Which backend owns the loaded model. The dispatcher routes load /
    * generate / isReady / getState to it. 'webllm' = Qwen3-4B via
-   * WebLLM/WebGPU (AETHER Phase 1 Step 2); 'transformers' = the
-   * Transformers.js path. Null until the first load.
+   * WebLLM/WebGPU (AETHER Phase 1 Step 2); 'sidecar' = Qwen3-8B via
+   * the Ollama sidecar on this machine (AETHER Phase 1 Step 3);
+   * 'transformers' = the Transformers.js path. Null until the first load.
    */
-  private activeBackend: 'transformers' | 'webllm' | null = null;
+  private activeBackend: 'transformers' | 'webllm' | 'sidecar' | null = null;
   private webllmEngine: WebLLMInferenceEngine | null = null;
+  private sidecarEngine: SidecarInferenceEngine | null = null;
   private state: EngineState = {
     status: 'idle',
     activeModelId: null,
@@ -313,9 +336,13 @@ export class LocalInferenceEngine {
   getState(): EngineState {
     // The active backend owns the state while it is loaded — the
     // WebLLM engine reports its own adapter (webgpu), tok/s, and
-    // progress; the shared state covers the Transformers path.
+    // progress; the sidecar engine reports its own adapter (sidecar);
+    // the shared state covers the Transformers path.
     if (this.activeBackend === 'webllm' && this.webllmEngine) {
       return this.webllmEngine.getState();
+    }
+    if (this.activeBackend === 'sidecar' && this.sidecarEngine) {
+      return this.sidecarEngine.getState();
     }
     return { ...this.state };
   }
@@ -324,7 +351,19 @@ export class LocalInferenceEngine {
     if (this.activeBackend === 'webllm') {
       return this.webllmEngine?.isReady() ?? false;
     }
+    if (this.activeBackend === 'sidecar') {
+      return this.sidecarEngine?.isReady() ?? false;
+    }
     return this.state.status === 'ready' && this.generator !== null;
+  }
+
+  /**
+   * Which backend owns the loaded model, or null until the first load.
+   * The pipeline reads this to decide whether the second-model judge
+   * runs (sidecar only — the judge needs a Tier 2 model loaded).
+   */
+  getActiveBackend(): 'transformers' | 'webllm' | 'sidecar' | null {
+    return this.activeBackend;
   }
 
   /**
@@ -374,6 +413,29 @@ export class LocalInferenceEngine {
         this.loading = null;
       }
     }
+    // Sidecar 8B/4B path (AETHER Phase 1 Step 3): dispatched BEFORE the
+    // Transformers path, same as WebLLM — a sidecar id never falls
+    // through to doLoad (which would silently substitute the 0.5B
+    // model). A missing sidecar or a missing model fails loudly in the
+    // engine state; the 0.5B model stays the fallback the user picks.
+    if (isSidecarModelId(modelId)) {
+      if (this.sidecarEngine?.isReady() && this.activeModelId === modelId) {
+        this.state = {
+          ...this.state,
+          status: 'ready',
+          statusMessage: `${modelId} ready (SIDECAR).`,
+        };
+        this.notify();
+        return true;
+      }
+      if (this.loading) return this.loading;
+      this.loading = this.doLoadSidecar(modelId, onProgress);
+      try {
+        return await this.loading;
+      } finally {
+        this.loading = null;
+      }
+    }
     if (this.generator && this.activeModelId === modelId) {
       this.state = { ...this.state, status: 'ready', statusMessage: 'Model ready.' };
       this.notify();
@@ -387,6 +449,36 @@ export class LocalInferenceEngine {
     } finally {
       this.loading = null;
     }
+  }
+
+  /**
+   * Sidecar load path (AETHER Phase 1 Step 3). Same loud-fail rule as
+   * WebLLM: a sidecar id never falls through to doLoad, and a missing
+   * sidecar (Ollama not running) or a missing model (never auto-pulled)
+   * fails with a plain message — the 0.5B model stays the fallback the
+   * user picks, never a silent swap.
+   */
+  private async doLoadSidecar(
+    modelId: string,
+    onProgress?: ProgressCallback,
+  ): Promise<boolean> {
+    if (!this.sidecarEngine) {
+      this.sidecarEngine = new SidecarInferenceEngine(AGENT_SYSTEM_PROMPT);
+    }
+    // Switching backends frees the other ones — a 460 MB WASM model, a
+    // 3.4 GB VRAM model, and a ~7 GB sidecar model must never sit
+    // resident together.
+    this.generator = null;
+    this.webllmEngine?.unload();
+    this.webllmEngine = null;
+    this.activeBackend = 'sidecar';
+    this.activeModelId = modelId;
+    const ok = await this.sidecarEngine.load(modelId, onProgress);
+    if (ok) {
+      this.state = this.sidecarEngine.getState();
+      this.notify();
+    }
+    return ok;
   }
 
   /**
@@ -405,6 +497,8 @@ export class LocalInferenceEngine {
     // Switching backends frees the other one — a 460 MB WASM model and
     // a 3.4 GB VRAM model must never sit resident together.
     this.generator = null;
+    this.sidecarEngine?.unload();
+    this.sidecarEngine = null;
     this.activeBackend = 'webllm';
     this.activeModelId = modelId;
     const ok = await this.webllmEngine.load(modelId, onProgress);
@@ -424,6 +518,8 @@ export class LocalInferenceEngine {
     // Switching backends frees the other one (see doLoadWebLLM).
     this.webllmEngine?.unload();
     this.webllmEngine = null;
+    this.sidecarEngine?.unload();
+    this.sidecarEngine = null;
     // THE FIX (2026-11-21 browser bug): the private field is what generate()
     // reads to find the model and apply its chat template. v0.1.0 only set
     // the *state* copy here, so generate() always saw null, skipped the
@@ -592,6 +688,16 @@ export class LocalInferenceEngine {
       }
       return this.webllmEngine.generate(prompt, options);
     }
+    // Sidecar backend owns generation while it is active — the prompt
+    // goes to the 8B model via POST /api/chat with logprob capture.
+    // formatJson passes through (tool-call replies, model judge);
+    // free-text chat omits it.
+    if (this.activeBackend === 'sidecar' && this.sidecarEngine) {
+      if (!this.sidecarEngine.isReady()) {
+        throw new ModelNotLoadedError();
+      }
+      return this.sidecarEngine.generate(prompt, options);
+    }
     if (!this.generator || this.state.status !== 'ready') {
       throw new ModelNotLoadedError();
     }
@@ -682,6 +788,8 @@ export class LocalInferenceEngine {
     this.generator = null;
     this.webllmEngine?.unload();
     this.webllmEngine = null;
+    this.sidecarEngine?.unload();
+    this.sidecarEngine = null;
     this.activeModelId = null;
     this.activeBackend = null;
     this.state = {

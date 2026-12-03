@@ -11,9 +11,21 @@
  * The pilot is measurement, not a feature: it never executes the tool
  * calls it elicits — it only scores whether the model emitted a valid
  * one. Nothing here touches the filesystem, network, or any tool.
+ *
+ * Step 3 adds runPilotTasksWithEscalation: the same 20 tasks with a
+ * Tier 1 → Tier 2 retry. A task whose Tier 1 reply fails to parse
+ * escalates (parse_failure, deterministic layer) and gets ONE retry
+ * on the Tier 2 engine; the EscalationTracker records the tier each
+ * action ran on and the per-tier MSWHI. The retry is a second
+ * generation, not a repair of the first reply — and it is the only
+ * retry: a Tier 2 parse failure ends that task as failed.
  */
 
 import { parseToolCall } from './webllm-engine';
+import {
+  EscalationTracker,
+  type EscalationSummary,
+} from './escalation';
 
 export interface PilotTask {
   id: string;
@@ -86,6 +98,22 @@ export interface PilotSummary {
   results: PilotTaskResult[];
 }
 
+export interface EscalatedPilotTaskResult extends PilotTaskResult {
+  /** Inference tier that produced the scored reply. */
+  tier: 'tier1' | 'tier2';
+  /** True when the task escalated (Tier 1 parse failed, Tier 2 retried). */
+  escalated: boolean;
+}
+
+export interface EscalatedPilotSummary extends PilotSummary {
+  tier2Engine: string;
+  /** Tasks rescued by the Tier 2 retry (Tier 1 failed, Tier 2 parsed). */
+  rescued: number;
+  /** Per-tier MSWHI + escalation events (schema 1.1.0 shape). */
+  escalation: EscalationSummary;
+  results: EscalatedPilotTaskResult[];
+}
+
 /** Score one reply: one valid JSON tool call, tool in the allowed set. */
 export function evaluatePilotReply(text: string): {
   ok: boolean;
@@ -155,6 +183,102 @@ export async function runPilotTasks(
     parseRate: results.length === 0 ? 0 : Math.round((parsed / results.length) * 1000) / 1000,
     meanTokensPerSecond: mean(speeds),
     medianTokensPerSecond: median(speeds),
+    results,
+  };
+}
+
+/**
+ * Run the task set with Tier 1 → Tier 2 escalation (AETHER Phase 1,
+ * Step 3). Each task is attempted on the Tier 1 engine; a reply that
+ * fails to parse escalates (parse_failure, deterministic layer) and
+ * gets ONE retry on the Tier 2 engine. A Tier 2 parse failure ends
+ * that task as failed — there is no second retry and no third tier.
+ * Both engines must be ready or the run throws (same rule as the
+ * plain pilot: an unloaded engine is a failed run, not a 0% rate).
+ * The tracker records one action per scored reply, stamped with the
+ * tier that produced it, so mswhiByTier is the Tier 1 streak until
+ * the first escalation plus the Tier 2 streak after it.
+ */
+export async function runPilotTasksWithEscalation(
+  tier1Engine: PilotEngineLike,
+  tier1Label: string,
+  tier2Engine: PilotEngineLike,
+  tier2Label: string,
+  tasks: PilotTask[] = PILOT_TASKS,
+  loadTimeMs: number | null = null,
+): Promise<EscalatedPilotSummary> {
+  if (!tier1Engine.isReady()) {
+    throw new Error('Pilot Tier 1 engine is not ready — load a model before running the pilot.');
+  }
+  if (!tier2Engine.isReady()) {
+    throw new Error('Pilot Tier 2 engine is not ready — load a model before running the pilot.');
+  }
+  const tracker = new EscalationTracker();
+  const results: EscalatedPilotTaskResult[] = [];
+  let rescued = 0;
+  for (const task of tasks) {
+    const prompt = buildPilotPrompt(task);
+    const first = await tier1Engine.generate(prompt, {
+      maxNewTokens: 256,
+      temperature: 0,
+    });
+    const firstScored = evaluatePilotReply(first.text);
+    if (firstScored.ok) {
+      tracker.actionExecuted({ tool: firstScored.tool, step: results.length + 1, tier: 'tier1' });
+      results.push({
+        id: task.id,
+        expectTool: task.expectTool,
+        ok: true,
+        tool: firstScored.tool,
+        tokensPerSecond: first.tokensPerSecond,
+        elapsedMs: first.elapsedMs,
+        rawText: first.text,
+        tier: 'tier1',
+        escalated: false,
+      });
+      continue;
+    }
+    // Parse failure: escalate, then ONE retry on Tier 2.
+    tracker.escalate({
+      trigger: 'parse_failure',
+      layer: 'deterministic',
+      step: results.length + 1,
+      detail: `pilot ${task.id}: Tier 1 reply did not parse as one JSON tool call`,
+    });
+    const second = await tier2Engine.generate(prompt, {
+      maxNewTokens: 256,
+      temperature: 0,
+    });
+    const secondScored = evaluatePilotReply(second.text);
+    tracker.actionExecuted({ tool: secondScored.tool, step: results.length + 1, tier: 'tier2' });
+    if (secondScored.ok) rescued += 1;
+    results.push({
+      id: task.id,
+      expectTool: task.expectTool,
+      ok: secondScored.ok,
+      tool: secondScored.tool,
+      tokensPerSecond: second.tokensPerSecond,
+      elapsedMs: second.elapsedMs,
+      rawText: second.text,
+      tier: 'tier2',
+      escalated: true,
+    });
+  }
+  const parsed = results.filter((r) => r.ok).length;
+  const speeds = results
+    .map((r) => r.tokensPerSecond)
+    .filter((v): v is number => typeof v === 'number' && v > 0);
+  return {
+    engine: tier1Label,
+    tier2Engine: tier2Label,
+    loadTimeMs,
+    taskCount: results.length,
+    parsed,
+    parseRate: results.length === 0 ? 0 : Math.round((parsed / results.length) * 1000) / 1000,
+    meanTokensPerSecond: mean(speeds),
+    medianTokensPerSecond: median(speeds),
+    rescued,
+    escalation: tracker.summary(),
     results,
   };
 }

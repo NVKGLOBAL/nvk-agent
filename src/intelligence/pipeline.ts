@@ -24,6 +24,7 @@ import { PlanDAG } from './planDAG';
 import type { PlanNode, NodeResult, PlanNodeEvent } from './planDAG';
 import { runTraceStore } from './runTrace';
 import { judge } from './judge';
+import { judgeWithModel, type ModelJudgeResult } from './model-judge';
 import {
   assessConfidence,
   detectUncertainty,
@@ -76,6 +77,9 @@ export interface PipelineResult {
    * Slice 6: the judge verdict (pass/fail + score + reasons) — the
    * quality signal. Until the judge exists, no score is presented as
    * a quality signal.
+   * AETHER Phase 1 Step 3: the second-model judge result, or null
+   * when it did not run (it runs only when the sidecar is the active
+   * backend). It never overrides the deterministic verdict.
    */
   metacognition: {
     confidence: ConfidenceAssessment;
@@ -83,6 +87,7 @@ export interface PipelineResult {
     strategy: StrategySelection;
     outcome: OutcomeEvaluation & { storedAs: 'knowledge' | 'attempt' | null };
     judge: import('./judge').JudgeVerdict;
+    secondModelJudge: ModelJudgeResult | null;
   };
 }
 
@@ -845,6 +850,27 @@ export async function runPipeline(
   });
   push(emit('result', started, `judge: ${judgeVerdict.passed ? 'PASS' : 'FAIL'} (score ${judgeVerdict.score})`));
 
+  // AETHER Phase 1 Step 3 (second-model judge): when the sidecar is
+  // the active backend, a Tier 2 model second-checks the deterministic
+  // verdict. The gate is the backend the user already loaded — no new
+  // setting, no behaviour change for 0.5B / 4B / gateway runs. The
+  // result is advisory only: a disagreement is flagged in the trace,
+  // the deterministic verdict always stands, and a judge failure never
+  // breaks the run (judgeWithModel never throws; this is belt-and-braces).
+  let secondModelJudge: ModelJudgeResult | null = null;
+  if (localInferenceEngine.getActiveBackend() === 'sidecar') {
+    try {
+      secondModelJudge = await judgeWithModel({
+        deterministicVerdict: judgeVerdict,
+        caseSummary: `intent ${intent}; answer ${answer.length > 0 ? 'produced' : 'missing'}; evidence ${evidenceId ? 'stored' : 'none'}; blocked ${blocked}`,
+        engine: localInferenceEngine,
+      });
+      push(emit('result', started, `second-model judge: ${secondModelJudge.detail}`));
+    } catch {
+      secondModelJudge = null;
+    }
+  }
+
   // Durable record of this run (v0.1.4): panels that mount later — the
   // Visualizations tab, opened after a Chat run — read this instead of
   // depending on catching the ephemeral stage event while mounted.
@@ -927,6 +953,6 @@ export async function runPipeline(
     blocked,
     blockedReason,
     demoMode,
-    metacognition: { confidence, unknowns, strategy, outcome, judge: judgeVerdict },
+    metacognition: { confidence, unknowns, strategy, outcome, judge: judgeVerdict, secondModelJudge },
   };
 }
