@@ -36,7 +36,7 @@ export interface ModelDescriptor {
   parameters: string;
   downloadSizeMb: number;
   requiredRamGb: number;
-  runtime: 'wasm_cpu' | 'webgpu';
+  runtime: 'wasm_cpu' | 'webgpu' | 'sidecar';
   quantization: string;
   description: string;
   /** Real SHA-256 of the weights, fetched from hub metadata when available. Null = unverified. */
@@ -140,6 +140,48 @@ export const MODEL_CATALOG: ModelDescriptor[] = [
     quantization: 'q4f16',
     description:
       'Experimental WebLLM pilot (AETHER Phase 1 Step 2). Desktop Chrome/Edge with WebGPU only — ~2.5 GB download, 3.4 GB VRAM. Decode speed and tool-call parse rate are UNMEASURED on this device until the pilot runs (see aether-webllm-4b-pilot-2026-12-02.md). Phone stays on the 0.5B model.',
+    expectedSha256: null,
+    isInstalled: false,
+    isLoaded: false,
+    isRecommended: false,
+  },
+  // AETHER Phase 1 Step 3 (2026-12-02): the native sidecar models
+  // (Ollama on this machine, 127.0.0.1:11434). NOT Transformers.js
+  // models and NOT downloads — the engine dispatcher in inference.ts
+  // routes these ids to the sidecar backend; doLoad never sees them.
+  // The sidecar is opt-in only, desktop only, and UNPROVEN live: no
+  // Ollama server exists in this environment and no Mac has run the
+  // handshake (see the sidecar contract §7 for the procedure). The
+  // 0.5B model stays the default and the phone path. A missing sidecar
+  // or a missing model fails with a plain message — never auto-pull,
+  // never a silent swap to another model.
+  {
+    id: 'qwen3:8b',
+    name: 'Qwen3 8B Instruct (Sidecar)',
+    family: 'Qwen',
+    parameters: '8B',
+    downloadSizeMb: 5000,
+    requiredRamGb: 16.0,
+    runtime: 'sidecar',
+    quantization: 'Q4_K_M',
+    description:
+      'Reference Tier 1 model for the native sidecar (AETHER Phase 1 Step 3). Ollama on this machine (ollama serve + ollama pull qwen3:8b, ~5 GB, explicit user action). 16 GB Mac. Logprob capture on every call. UNPROVEN live until the Mac handshake runs.',
+    expectedSha256: null,
+    isInstalled: false,
+    isLoaded: false,
+    isRecommended: false,
+  },
+  {
+    id: 'qwen3:4b',
+    name: 'Qwen3 4B Instruct (Sidecar)',
+    family: 'Qwen',
+    parameters: '4B',
+    downloadSizeMb: 2500,
+    requiredRamGb: 8.0,
+    runtime: 'sidecar',
+    quantization: 'Q4_K_M',
+    description:
+      'Fallback Tier 1 model for the native sidecar (AETHER Phase 1 Step 3). Ollama on this machine (ollama pull qwen3:4b, ~2.5 GB, explicit user action). 8 GB Mac. Same contract as qwen3:8b. UNPROVEN live until the Mac handshake runs.',
     expectedSha256: null,
     isInstalled: false,
     isLoaded: false,

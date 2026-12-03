@@ -171,7 +171,7 @@ export default function App() {
       </main>
 
       <footer style={styles.footer}>
-        NVK Agent v0.1.11 — local-first preview. Local inference first;
+        NVK Agent v0.1.12 — local-first preview. Local inference first;
         answers via the free cloud gateway by default (turn it off in
         Settings for local-only). No capability is claimed without evidence —
         see Diagnostics → Capability matrix.
