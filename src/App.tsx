@@ -17,6 +17,7 @@ import {
 import { localInferenceEngine } from './intelligence/inference';
 import { RiskTierHUD } from './experience/chat/RiskTierHUD';
 import { AgentAvatar, useAgentActivityState } from './experience/avatar/AgentAvatar';
+import { useSelectedAvatar } from './experience/avatar/avatarLibrary';
 
 // AETHER Phase 1 Step 2 pilot page: lazy so it stays out of the main
 // bundle, mounted only on ?pilot=webllm-4b (measurement only — it
@@ -42,6 +43,9 @@ export default function App() {
   // The NVK avatar is the agent's face in the header — its working/idle
   // clip follows the same real pipeline state the orb reads.
   const activityState = useAgentActivityState();
+  // The user's chosen face (Settings → Agent face), shared by every
+  // AgentAvatar on the page; default #1 Armor NVK.
+  const { avatarId } = useSelectedAvatar();
 
   // The relay client reads live orb state + loaded model through this
   // getter (the same stores the App reads) — the adapter stays
@@ -111,7 +115,7 @@ export default function App() {
     <div style={styles.page}>
       <header style={styles.header}>
         <div style={styles.titleRow}>
-          <AgentAvatar state={activityState} size={64} />
+          <AgentAvatar state={activityState} size={64} avatarId={avatarId} />
           <div>
             <h1 style={styles.title}>NVK Agent</h1>
             <p style={styles.subtitle}>

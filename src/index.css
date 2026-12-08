@@ -61,6 +61,84 @@
 }
 
 /*
+ * NVK avatar — honest procedural motion (v2, Dec 8, 2026).
+ *
+ * The 20-avatar library holds STILL images only (0 videos), so the
+ * agent's working/idle motion is CSS keyframe animation on the still —
+ * real motion, not a still relabeled as animated. The classes are
+ * applied by AgentAvatar.tsx keyed ONLY on the pipeline clip:
+ *   .nvk-avatar--idle    — gentle bob + breathe + slow glow, 4s loop.
+ *   .nvk-avatar--working — faster bounce + glow pulse, 0.9s loop, plus
+ *                           the .nvk-avatar-ring spinning accent ring.
+ *   .nvk-avatar--still   — no motion (blocked / halted agent).
+ * Reduced motion disables all of it; the face stays a still image.
+ */
+@keyframes nvk-avatar-idle {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+    filter: drop-shadow(0 0 0 rgba(0, 229, 255, 0));
+  }
+  50% {
+    transform: translateY(-3px) scale(1.02);
+    filter: drop-shadow(0 0 6px rgba(0, 229, 255, 0.45));
+  }
+}
+@keyframes nvk-avatar-working {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+    filter: drop-shadow(0 0 2px rgba(0, 229, 255, 0.35));
+  }
+  50% {
+    transform: translateY(-4px) scale(1.05);
+    filter: drop-shadow(0 0 10px rgba(0, 229, 255, 0.8));
+  }
+}
+@keyframes nvk-avatar-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.nvk-avatar {
+  position: relative;
+}
+.nvk-avatar > img {
+  position: relative;
+  z-index: 1;
+}
+.nvk-avatar--idle > img {
+  animation: nvk-avatar-idle 4s ease-in-out infinite;
+}
+.nvk-avatar--working > img {
+  animation: nvk-avatar-working 0.9s ease-in-out infinite;
+}
+.nvk-avatar--still > img {
+  animation: none;
+}
+.nvk-avatar-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: #00e5ff;
+  border-right-color: rgba(0, 229, 255, 0.35);
+  animation: nvk-avatar-ring-spin 1.2s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nvk-avatar--idle > img,
+  .nvk-avatar--working > img,
+  .nvk-avatar-ring {
+    animation: none;
+  }
+  .nvk-avatar-ring {
+    display: none;
+  }
+}
+
+/*
  * Top nav (v0.1.4): one scrollable row on desktop; on phones the pills
  * wrap into rows instead of scrolling — retest #3 found Settings cut off
  * with a page-level horizontal scrollbar on a ~500px screen.

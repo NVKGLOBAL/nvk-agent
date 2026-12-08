@@ -27,6 +27,7 @@ import {
   AGENT_DESKTOP_ID,
   generatePairingCode,
 } from '../../intelligence/relayAdapter';
+import { AvatarPicker } from '../avatar/AvatarPicker';
 
 type RelayPermission = 'monitor' | 'voice' | 'approve' | 'control';
 
@@ -289,6 +290,12 @@ export function SettingsPanel({ relayClient }: { relayClient: AgentRelayClient |
   return (
     <div style={styles.wrap}>
       <h2>System Settings</h2>
+
+      {/* Agent face: pick any of the 20 library faces; the choice is
+          saved in localStorage and shared by every avatar on the page. */}
+      <section style={styles.section}>
+        <AvatarPicker />
+      </section>
 
       <section style={styles.section}>
         <h3>Local model</h3>

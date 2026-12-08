@@ -14,6 +14,7 @@ import { settingsStore } from '../../intelligence/settings';
 import { memoryStore, ConversationTurn } from '../../intelligence/memory';
 import { reverifyEvidence } from '../../sovereign/evidence';
 import { AgentAvatar, useAgentActivityState } from '../avatar/AgentAvatar';
+import { useSelectedAvatar } from '../avatar/avatarLibrary';
 
 export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | null }) {
   const [input, setInput] = useState('');
@@ -28,6 +29,7 @@ export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | 
   // The NVK avatar is the agent's face on its own turns — the clip
   // follows the real pipeline state, same as the header and the orb.
   const activityState = useAgentActivityState();
+  const { avatarId } = useSelectedAvatar();
 
   useEffect(() => {
     const un1 = localInferenceEngine.subscribe(() =>
@@ -205,7 +207,7 @@ export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | 
         {visibleTurns.map((t, i) => (
           <div key={i} style={t.role === 'user' ? styles.userTurn : styles.agentTurn}>
             <span style={styles.turnHead}>
-              {t.role === 'agent' && <AgentAvatar state={activityState} size={28} />}
+              {t.role === 'agent' && <AgentAvatar state={activityState} size={28} avatarId={avatarId} />}
               <strong>{t.role === 'user' ? 'You' : 'NVK Agent'}</strong>
             </span>
             <p style={styles.turnText}>{t.text}</p>

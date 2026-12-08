@@ -42,6 +42,7 @@ import { shouldFlareOnStageEvent } from './orb-life';
 import { NVK_AGENT_NODES } from './vendor/constants';
 import { OrbMode } from './vendor/osTypes';
 import { AgentAvatar } from '../avatar/AgentAvatar';
+import { useSelectedAvatar } from '../avatar/avatarLibrary';
 
 const CodexOrbSystem = lazy(() => import('./vendor/CodexOrbSystem'));
 
@@ -52,6 +53,7 @@ export type OrbPanel = 'chat' | 'visualizers' | 'diagnostics' | 'settings' | 'ag
 
 export function OrbHost({ onNavigate }: { onNavigate: (panel: OrbPanel) => void }) {
   const [state, setState] = useState<OrbActivityState>('idle');
+  const { avatarId } = useSelectedAvatar();
   const [lastStage, setLastStage] = useState<PipelineStage | null>(null);
   const [orbFailed, setOrbFailed] = useState(false);
   const [activeGateway, setActiveGateway] = useState<string | null>(null);
@@ -185,7 +187,7 @@ export function OrbHost({ onNavigate }: { onNavigate: (panel: OrbPanel) => void 
           {/* The NVK avatar is the agent's face here too — its clip
               follows the same real pipeline state as the orb and the
               footer label, so the face can never disagree with the text. */}
-          <AgentAvatar state={state} size={36} />
+          <AgentAvatar state={state} size={36} avatarId={avatarId} />
           <strong>{orbStateLabel(state)}</strong>
           {lastStage && <span style={styles.stage}> · last stage: {lastStage}</span>}
           {activeGatewayTitle && (
