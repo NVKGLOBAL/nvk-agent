@@ -16,6 +16,7 @@ import {
 } from './intelligence/relayAdapter';
 import { localInferenceEngine } from './intelligence/inference';
 import { RiskTierHUD } from './experience/chat/RiskTierHUD';
+import { AgentAvatar, useAgentActivityState } from './experience/avatar/AgentAvatar';
 
 // AETHER Phase 1 Step 2 pilot page: lazy so it stays out of the main
 // bundle, mounted only on ?pilot=webllm-4b (measurement only — it
@@ -38,6 +39,9 @@ export default function App() {
   const [chatPrefill, setChatPrefill] = useState<{ text: string; nonce: number } | null>(null);
   const [relaySettings, setRelaySettings] = useState(settingsStore.get());
   const [relayClient, setRelayClient] = useState<AgentRelayClient | null>(null);
+  // The NVK avatar is the agent's face in the header — its working/idle
+  // clip follows the same real pipeline state the orb reads.
+  const activityState = useAgentActivityState();
 
   // The relay client reads live orb state + loaded model through this
   // getter (the same stores the App reads) — the adapter stays
@@ -106,13 +110,16 @@ export default function App() {
   return (
     <div style={styles.page}>
       <header style={styles.header}>
-        <div>
-          <h1 style={styles.title}>NVK Agent</h1>
-          <p style={styles.subtitle}>
-            Your own AI agent that runs on your phone — local-first.
-            Answers via the free cloud gateway by default; turn it off in
-            Settings for local-only. The orb shows what it is really doing.
-          </p>
+        <div style={styles.titleRow}>
+          <AgentAvatar state={activityState} size={64} />
+          <div>
+            <h1 style={styles.title}>NVK Agent</h1>
+            <p style={styles.subtitle}>
+              Your own AI agent that runs on your phone — local-first.
+              Answers via the free cloud gateway by default; turn it off in
+              Settings for local-only. The orb shows what it is really doing.
+            </p>
+          </div>
         </div>
         <nav style={styles.nav} className="app-nav" aria-label="Sections">
           {TABS.map((t) => (
@@ -198,6 +205,7 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     gap: 12,
   },
+  titleRow: { display: 'flex', alignItems: 'center', gap: 14 },
   title: { margin: 0, fontSize: 32, letterSpacing: 2 },
   subtitle: { margin: 0, color: '#8fa3b8' },
   // Nav layout lives in index.css (.app-nav): one scrollable row on

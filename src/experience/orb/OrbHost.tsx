@@ -41,6 +41,7 @@ import {
 import { shouldFlareOnStageEvent } from './orb-life';
 import { NVK_AGENT_NODES } from './vendor/constants';
 import { OrbMode } from './vendor/osTypes';
+import { AgentAvatar } from '../avatar/AgentAvatar';
 
 const CodexOrbSystem = lazy(() => import('./vendor/CodexOrbSystem'));
 
@@ -181,7 +182,10 @@ export function OrbHost({ onNavigate }: { onNavigate: (panel: OrbPanel) => void 
           the state text stays readable (2026-11-21 UI fix). */}
       <div style={styles.orbFooter}>
         <span style={styles.status} role="status">
-          <span style={{ ...styles.dot, background: visual.color }} />
+          {/* The NVK avatar is the agent's face here too — its clip
+              follows the same real pipeline state as the orb and the
+              footer label, so the face can never disagree with the text. */}
+          <AgentAvatar state={state} size={36} />
           <strong>{orbStateLabel(state)}</strong>
           {lastStage && <span style={styles.stage}> · last stage: {lastStage}</span>}
           {activeGatewayTitle && (
@@ -303,7 +307,6 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 8,
     fontSize: 14,
   },
-  dot: { width: 10, height: 10, borderRadius: '50%', display: 'inline-block' },
   stage: { color: '#8fa3b8' },
   note: { fontSize: 12, color: '#8fa3b8' },
 };

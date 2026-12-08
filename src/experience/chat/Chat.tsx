@@ -13,6 +13,7 @@ import { modelRegistry } from '../../intelligence/model-registry';
 import { settingsStore } from '../../intelligence/settings';
 import { memoryStore, ConversationTurn } from '../../intelligence/memory';
 import { reverifyEvidence } from '../../sovereign/evidence';
+import { AgentAvatar, useAgentActivityState } from '../avatar/AgentAvatar';
 
 export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | null }) {
   const [input, setInput] = useState('');
@@ -24,6 +25,9 @@ export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | 
   const [consent, setConsent] = useState(false);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // The NVK avatar is the agent's face on its own turns — the clip
+  // follows the real pipeline state, same as the header and the orb.
+  const activityState = useAgentActivityState();
 
   useEffect(() => {
     const un1 = localInferenceEngine.subscribe(() =>
@@ -200,7 +204,10 @@ export function Chat({ prefill }: { prefill?: { text: string; nonce: number } | 
       <div style={styles.thread} aria-live="polite">
         {visibleTurns.map((t, i) => (
           <div key={i} style={t.role === 'user' ? styles.userTurn : styles.agentTurn}>
-            <strong>{t.role === 'user' ? 'You' : 'NVK Agent'}</strong>
+            <span style={styles.turnHead}>
+              {t.role === 'agent' && <AgentAvatar state={activityState} size={28} />}
+              <strong>{t.role === 'user' ? 'You' : 'NVK Agent'}</strong>
+            </span>
             <p style={styles.turnText}>{t.text}</p>
             {t.role === 'agent' && t.tokensPerSecond != null && (
               <span style={styles.small}>{t.tokensPerSecond} tok/s</span>
@@ -292,6 +299,7 @@ const styles: Record<string, React.CSSProperties> = {
   thread: { display: 'flex', flexDirection: 'column', gap: 10, minHeight: 120 },
   userTurn: { background: '#0e1a26', borderRadius: 12, padding: '8px 12px' },
   agentTurn: { background: '#101a10', borderRadius: 12, padding: '8px 12px' },
+  turnHead: { display: 'flex', alignItems: 'center', gap: 8 },
   turnText: { margin: '4px 0', whiteSpace: 'pre-wrap' },
   composer: { display: 'flex', gap: 8 },
   input: {
