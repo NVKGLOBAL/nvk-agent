@@ -1,23 +1,25 @@
 /**
  * NVK Agent — the NVK avatar as the agent's face.
  *
- * The current NVK avatar (logo face, dark NVK jacket/hoodie, over-ear
- * headphones) is the DEFAULT agent avatar. Assets live in public/avatar/:
- * nvk-avatar.webp (still), nvk-avatar-working.mp4 (working state),
- * nvk-avatar-idle.mp4 (idle state).
+ * The current NVK avatar (Dec 8, 2026, NvK-approved armor look: chibi
+ * armored robot, large circular light-blue face with black NVK text,
+ * oversized black/light-blue headphones, black armored bodysuit with
+ * glowing cyan/green lines, gold chest plate, tattered black cape with
+ * red interior) is the DEFAULT agent avatar. Asset lives in
+ * public/avatar/: nvk-avatar.webp (still). There are NO video variants
+ * yet — working and idle states both use the still image until new
+ * working/idle videos are made. Do NOT point at the old knitted
+ * working/idle video files; those files are deleted.
  *
  * STATE DISCIPLINE (same rule as the orb, Phase A): the clip shown is
  * driven ONLY by the real pipeline activity state passed in as a prop —
  * never by a timer, never by a scripted sequence, never by guessing.
  * Active pipeline states (listening / thinking / planning / executing /
- * verifying) show the working clip; idle / complete show the idle clip;
- * blocked (halted, waiting on approval) shows the still image, because
- * the agent is not working. If a video cannot play, the still image is
- * the fallback; if even the still fails to load, a plain NVK lettermark
- * renders so the face slot is never a broken image.
- *
- * Reduced motion: users who prefer reduced motion always get the still
- * image, never a looping video.
+ * verifying) map to the working clip; idle / complete map to the idle
+ * clip; blocked (halted, waiting on approval) maps to the still clip.
+ * All three clips currently resolve to the same still image. If the
+ * still fails to load, a plain NVK lettermark renders so the face slot
+ * is never a broken image.
  */
 import { useEffect, useState } from 'react';
 import { subscribeToStages } from '../../intelligence/pipeline';
@@ -49,9 +51,14 @@ export function avatarClipForState(state: OrbActivityState): AvatarClip {
   }
 }
 
+/**
+ * Avatar asset per clip. Dec 8, 2026: no video variants exist for the
+ * new armor avatar, so every clip resolves to the still image.
+ * When new working/idle videos are made, point working/idle at them.
+ */
 const AVATAR_FILES: Record<AvatarClip, string> = {
-  working: 'avatar/nvk-avatar-working.mp4',
-  idle: 'avatar/nvk-avatar-idle.mp4',
+  working: 'avatar/nvk-avatar.webp',
+  idle: 'avatar/nvk-avatar.webp',
   still: 'avatar/nvk-avatar.webp',
 };
 
@@ -85,26 +92,9 @@ export function AgentAvatar({
   state: OrbActivityState;
   size?: number;
 }) {
-  const [videoFailed, setVideoFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReducedMotion(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
 
   const clip = avatarClipForState(state);
-  // A clip change is a new asset, not a retry of a failed one: a video
-  // that failed in one state must not poison the other state's clip.
-  useEffect(() => {
-    setVideoFailed(false);
-  }, [clip]);
-
   const stillUrl = avatarAssetUrl('still');
   const label = `NVK Agent avatar — ${clipLabel(clip)}`;
   const frame: React.CSSProperties = {
@@ -140,34 +130,17 @@ export function AgentAvatar({
     );
   }
 
-  if (reducedMotion || videoFailed || clip === 'still') {
-    return (
-      <img
-        src={stillUrl}
-        alt={label}
-        width={size}
-        height={size}
-        style={frame}
-        onError={() => setImgFailed(true)}
-      />
-    );
-  }
-
-  const videoUrl = avatarAssetUrl(clip);
+  // No video variants exist for the current armor avatar (Dec 8, 2026),
+  // so every clip renders the still image. When new working/idle videos
+  // are made, restore a <video> branch keyed on the clip.
   return (
-    <video
-      key={videoUrl}
-      src={videoUrl}
-      poster={stillUrl}
-      autoPlay
-      loop
-      muted
-      playsInline
+    <img
+      src={stillUrl}
+      alt={label}
       width={size}
       height={size}
-      aria-label={label}
       style={frame}
-      onError={() => setVideoFailed(true)}
+      onError={() => setImgFailed(true)}
     />
   );
 }
