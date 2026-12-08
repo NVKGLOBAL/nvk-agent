@@ -9,11 +9,12 @@ import { useEffect, useRef, useState } from 'react';
 import { settingsStore } from '../../intelligence/settings';
 import { modelRegistry, MODEL_CATALOG } from '../../intelligence/model-registry';
 import { localInferenceEngine, isLowMemoryDevice } from '../../intelligence/inference';
+import { isWebGPUAvailable } from '../../intelligence/webllm-engine';
 import {
-  WEBLLM_MODEL_ID,
-  isWebGPUAvailable,
-  isWebLLMEligible,
-} from '../../intelligence/webllm-engine';
+  visibleModels,
+  sidecarHidden,
+  type ModelVisibilityOpts,
+} from '../../intelligence/model-visibility';
 import { memoryStore } from '../../intelligence/memory';
 import { runTraceStore } from '../../intelligence/runTrace';
 import {
@@ -45,6 +46,17 @@ export function SettingsPanel({ relayClient }: { relayClient: AgentRelayClient |
   const [confirmArmed, setConfirmArmed] = useState(false);
   const [clearing, setClearing] = useState(false);
   const armTimer = useRef<number | null>(null);
+
+  // Which models this device may be offered (see model-visibility.ts):
+  // the 4B WebLLM model is desktop-WebGPU only; sidecar models only run
+  // where Ollama can exist (a local dev server). On the hosted site both
+  // are hidden so they can never be picked where they cannot run. The
+  // 0.5B model stays the default and the phone path.
+  const modelVisibilityOpts: ModelVisibilityOpts = {
+    webgpuAvailable: isWebGPUAvailable(),
+    lowMemoryDevice: isLowMemoryDevice(),
+    hostname: typeof window !== 'undefined' ? window.location.hostname : '',
+  };
 
   // --- Server memory (CODEXA /memory) ------------------------------------
   // The memory key is per-device until the owner pastes the same key
@@ -282,15 +294,7 @@ export function SettingsPanel({ relayClient }: { relayClient: AgentRelayClient |
         <h3>Local model</h3>
         <p>Active model: <strong>{settings.activeModelId}</strong></p>
         <ul>
-          {MODEL_CATALOG.filter(
-            // The 4B WebLLM model is desktop-WebGPU only: hidden on
-            // phones and on browsers without WebGPU, so it can never be
-            // picked where it cannot run. The 0.5B model stays the
-            // default and the phone path.
-            (m) =>
-              m.id !== WEBLLM_MODEL_ID ||
-              isWebLLMEligible(isWebGPUAvailable(), isLowMemoryDevice()),
-          ).map((m) => (
+          {visibleModels(MODEL_CATALOG, modelVisibilityOpts).map((m) => (
             <li key={m.id}>
               <label>
                 <input
@@ -307,6 +311,12 @@ export function SettingsPanel({ relayClient }: { relayClient: AgentRelayClient |
             </li>
           ))}
         </ul>
+        {sidecarHidden(MODEL_CATALOG, modelVisibilityOpts) && (
+          <p style={styles.small}>
+            Sidecar models need a Mac running Ollama — hidden here because
+            this site cannot reach one.
+          </p>
+        )}
         <p style={styles.small}>
           Integrity: model weights are fetched from the Hugging Face hub. SHA-256
           verification is unverified until hub metadata is read — no hash is

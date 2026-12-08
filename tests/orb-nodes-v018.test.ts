@@ -59,12 +59,12 @@ test('v0.1.8 nodes: exactly the four approved nodes, each opening a real panel',
     assert.doesNotMatch(node.description, /MythoTech|Nexus|Rebirth|Lore/i);
     assert.ok(node.description.trim().length > 0);
   }
-  // The host maps each node to its panel, and the app has all six tabs
-  // (Chat + Visualizations stay in the nav; they are not orb nodes).
+  // The host maps each node to its panel, and the app has all seven tabs
+  // (Chat + Visualizations + Contact stay in the nav; they are not orb nodes).
   const host = read('src/experience/orb/OrbHost.tsx');
-  assert.ok(host.includes("export type OrbPanel = 'chat' | 'visualizers' | 'diagnostics' | 'settings' | 'agents' | 'evidence';"));
+  assert.ok(host.includes("export type OrbPanel = 'chat' | 'visualizers' | 'diagnostics' | 'settings' | 'agents' | 'evidence' | 'contact';"));
   const app = read('src/App.tsx');
-  for (const tab of ['chat', 'visualizers', 'agents', 'evidence', 'diagnostics', 'settings']) {
+  for (const tab of ['chat', 'visualizers', 'agents', 'evidence', 'diagnostics', 'settings', 'contact']) {
     assert.ok(app.includes(`id: '${tab}'`), `nav tab ${tab} missing`);
   }
   assert.ok(app.includes("{panel === 'evidence' && <EvidencePanel />}"));

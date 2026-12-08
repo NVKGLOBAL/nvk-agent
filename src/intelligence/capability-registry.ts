@@ -232,7 +232,7 @@ export const CAPABILITIES: Capability[] = [
     layer: 'Sovereign Infrastructure',
     status: 'MISSING',
     evidence:
-      'No payment provider is wired. CODEXA pricing is $20/mo after a 1-day trial (live CODEXA, single tier); the checkout is not built.',
+      'No payment provider is wired. CODEXA pricing is $20/mo single tier (record); no checkout is built and no trial is offered. The Agent itself has no price on record — free by default.',
     lastVerified: null,
   },
   {

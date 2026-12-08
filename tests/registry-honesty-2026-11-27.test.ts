@@ -163,8 +163,11 @@ test('registry 2026-11-27: settings + payments evidence is correct', () => {
   assert.match(settings.evidence, /provider cloud OFF by default/);
   assert.match(settings.evidence, /free cloud gateway ON by default/);
   const payments = getCapability('payments')!;
-  assert.match(payments.evidence, /1-day trial/);
+  // No trial is offered: the "1-day trial" in the old evidence was an
+  // invented detail (no trial exists in CODEXA's pricing or worker).
+  // Corrected Dec 7, 2026 — the test pins the correction.
   assert.match(payments.evidence, /\$20\/mo/);
+  assert.doesNotMatch(payments.evidence, /1-day trial/);
   assert.doesNotMatch(payments.evidence, /1 week free/);
 });
 

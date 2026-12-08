@@ -44,7 +44,7 @@ import { OrbMode } from './vendor/osTypes';
 
 const CodexOrbSystem = lazy(() => import('./vendor/CodexOrbSystem'));
 
-export type OrbPanel = 'chat' | 'visualizers' | 'diagnostics' | 'settings' | 'agents' | 'evidence';
+export type OrbPanel = 'chat' | 'visualizers' | 'diagnostics' | 'settings' | 'agents' | 'evidence' | 'contact';
 
 // Node → panel. Each node in NVK_AGENT_NODES carries the panel it
 // opens; there is no legacy view-name mapping anymore (v0.1.8).

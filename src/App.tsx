@@ -4,6 +4,7 @@ import { Chat } from './experience/chat/Chat';
 import { SettingsPanel } from './experience/chat/SettingsPanel';
 import { DiagnosticsPanel } from './experience/chat/DiagnosticsPanel';
 import { AgentsPanel } from './experience/chat/AgentsPanel';
+import { ContactPanel } from './experience/chat/ContactPanel';
 import { EvidencePanel } from './experience/chat/EvidencePanel';
 import { VisualizersPanel } from './experience/visualizers/VisualizersPanel';
 import { HERO_CAPABILITIES, EXAMPLE_PROMPTS } from './experience/hero-content';
@@ -29,6 +30,7 @@ const TABS: { id: OrbPanel; label: string }[] = [
   { id: 'evidence', label: 'Evidence' },
   { id: 'diagnostics', label: 'Diagnostics' },
   { id: 'settings', label: 'Settings' },
+  { id: 'contact', label: 'Contact' },
 ];
 
 export default function App() {
@@ -167,6 +169,7 @@ export default function App() {
           {panel === 'evidence' && <EvidencePanel />}
           {panel === 'diagnostics' && <DiagnosticsPanel />}
           {panel === 'settings' && <SettingsPanel relayClient={relayClient} />}
+          {panel === 'contact' && <ContactPanel />}
         </div>
       </main>
 
