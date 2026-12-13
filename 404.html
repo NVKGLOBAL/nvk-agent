@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NVK Agent has moved — meet Lil Nev</title>
+<meta name="description" content="The NVK Agent has moved. Lil Nev is now the friendly front door to CODEXA, the deep brain of the NVK ecosystem.">
+<link rel="canonical" href="https://nvkglobal.github.io/lil-nev-agent/">
+<meta http-equiv="refresh" content="0; url=https://nvkglobal.github.io/lil-nev-agent/">
+<style>body{font-family:system-ui,sans-serif;background:#05070d;color:#eaf2ff;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:24px}a{color:#19c2a6}</style>
+<script>
+// Clear the old PWA service worker + caches so returning visitors land on Lil Nev, not a cached zombie shell.
+if ("serviceWorker" in navigator) { navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {}); }
+if ("caches" in window) { caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {}); }
+location.replace("https://nvkglobal.github.io/lil-nev-agent/");
+</script>
+</head>
+<body>
+<main>
+<h1>NVK Agent has moved</h1>
+<p>Meet <strong>Lil Nev</strong> — the friendly front door to CODEXA, the deep brain of the NVK ecosystem.</p>
+<p><a href="https://nvkglobal.github.io/lil-nev-agent/">Continue to Lil Nev</a></p>
+</main>
+</body>
+</html>

@@ -1,68 +1,25 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NVK Agent — your own AI agent that runs on your phone</title>
-    <meta
-      name="description"
-      content="Chat with an AI agent that runs on your phone. Free, no account. It answers on your device when a model is loaded, or through the free cloud gateway — and shows its proof for every answer."
-    />
-    <link rel="canonical" href="https://nvkglobal.github.io/nvk-agent/" />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="NVK Agent — your own AI agent that runs on your phone" />
-    <meta
-      property="og:description"
-      content="Chat with an AI agent that runs on your phone. Free, no account. It answers on your device when a model is loaded, or through the free cloud gateway — and shows its proof for every answer."
-    />
-    <meta property="og:url" content="https://nvkglobal.github.io/nvk-agent/" />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="NVK Agent — your own AI agent that runs on your phone" />
-    <meta
-      name="twitter:description"
-      content="Chat with an AI agent that runs on your phone. Free, no account. It answers on your device when a model is loaded, or through the free cloud gateway — and shows its proof for every answer."
-    />
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "NVK Agent",
-        "applicationCategory": "UtilitiesApplication",
-        "operatingSystem": "Web",
-        "url": "https://nvkglobal.github.io/nvk-agent/",
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-        "description": "Chat with an AI agent that runs on your phone. Free, no account."
-      }
-    </script>
-    <meta name="theme-color" content="#050608" />
-    <link rel="manifest" href="./manifest.json" />
-    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-    <style>
-      /* System font stack on purpose: no Google Fonts, no runtime CDN fonts.
-         Self-hosting fonts is part of earning the no-external-requests claim. */
-      html,
-      body {
-        margin: 0;
-        background: #050608;
-        color: #e8eef4;
-        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-          Helvetica, Arial, sans-serif;
-      }
-    </style>
-    <script type="module" crossorigin src="./assets/index-BPywjTFK.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-I2kFYfxF.css">
-  </head>
-  <body>
-    <div id="root"></div>
-    <script>
-      // Register the service worker for installable PWA support.
-      // Guarded: a registration failure must never break the app load.
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
-        });
-      }
-    </script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NVK Agent has moved — meet Lil Nev</title>
+<meta name="description" content="The NVK Agent has moved. Lil Nev is now the friendly front door to CODEXA, the deep brain of the NVK ecosystem.">
+<link rel="canonical" href="https://nvkglobal.github.io/lil-nev-agent/">
+<meta http-equiv="refresh" content="0; url=https://nvkglobal.github.io/lil-nev-agent/">
+<style>body{font-family:system-ui,sans-serif;background:#05070d;color:#eaf2ff;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:24px}a{color:#19c2a6}</style>
+<script>
+// Clear the old PWA service worker + caches so returning visitors land on Lil Nev, not a cached zombie shell.
+if ("serviceWorker" in navigator) { navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {}); }
+if ("caches" in window) { caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {}); }
+location.replace("https://nvkglobal.github.io/lil-nev-agent/");
+</script>
+</head>
+<body>
+<main>
+<h1>NVK Agent has moved</h1>
+<p>Meet <strong>Lil Nev</strong> — the friendly front door to CODEXA, the deep brain of the NVK ecosystem.</p>
+<p><a href="https://nvkglobal.github.io/lil-nev-agent/">Continue to Lil Nev</a></p>
+</main>
+</body>
 </html>
