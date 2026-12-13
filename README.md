@@ -1,5 +1,11 @@
 # NVK Agent — sovereign intelligence, built to real
 
+> **ARCHIVED (2026-12-12):** This NVK Agent (v0.1.12) is superseded by
+> **Lil Nev**, the friendly front door / companion of the NVK ecosystem, with
+> CODEXA as the deep brain. The live URL https://nvkglobal.github.io/nvk-agent/
+> now redirects to https://nvkglobal.github.io/lil-nev-agent/ — use that.
+> This repo is kept for history; it is not deleted and no longer developed.
+
 **NVK's own agent. Not a clone of Muse or of Nina.**
 
 That needs saying plainly: Muse's weights and code are not available to copy,
